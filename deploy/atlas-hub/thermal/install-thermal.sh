@@ -30,6 +30,8 @@ install -d /etc/systemd/system/mbpfan.service.d
 install -m 644 "$HERE/mbpfan.service.d/atlas.conf" /etc/systemd/system/mbpfan.service.d/atlas.conf
 install -m 755 "$HERE/atlas-cpu-power" /usr/local/sbin/atlas-cpu-power
 install -m 644 "$HERE/atlas-cpu-power.service" /etc/systemd/system/atlas-cpu-power.service
+install -m 755 "$HERE/atlas-thermal" /usr/local/sbin/atlas-thermal
+install -m 644 "$HERE/atlas-thermal.service" /etc/systemd/system/atlas-thermal.service
 install -m 755 "$HERE/thermal-report.sh" /usr/local/bin/atlas-thermal-report
 
 systemctl daemon-reload
@@ -37,10 +39,12 @@ systemctl enable atlas-cpu-power.service
 systemctl start atlas-cpu-power.service
 systemctl enable mbpfan.service
 systemctl restart mbpfan.service
+systemctl enable atlas-thermal.service
+systemctl restart atlas-thermal.service
 
 sleep 3
 echo
 echo "== Estado =="
-systemctl is-active atlas-cpu-power.service mbpfan.service || true
+systemctl is-active atlas-cpu-power.service mbpfan.service atlas-thermal.service || true
 echo
 /usr/local/bin/atlas-thermal-report

@@ -1,0 +1,16 @@
+[Unit]
+Description=Atlas: vigilancia térmica, avisos y protecciones
+After=multi-user.target mbpfan.service
+Wants=mbpfan.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/atlas-thermal
+Restart=always
+RestartSec=10
+StateDirectory=atlas-thermal
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

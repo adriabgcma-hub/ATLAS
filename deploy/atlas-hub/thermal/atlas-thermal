@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Vigilancia térmica de atlas-hub: histórico, avisos y protecciones.
+
+Lee sensores con `server/thermal.py` (misma fuente que el relay), escribe
+`history-*.jsonl` y `state.json` en /var/lib/atlas-thermal y reacciona a los
+umbrales aprobados:
+
+- ≥75/85/92 °C: aviso Telegram (con enfriamiento de 15 min).
+- ≥90 °C sostenido 2 min: parar Jellyfin y Nextcloud.
+- ≥96 °C sostenido 1 min: apagado ordenado.
+- ≥65 °C con el ventilador parado: aviso crítico de avería.
+
+Solo stdlib. Pensado para systemd como root.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pwd
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+REPO_SERVER = os.environ.get("ATLAS_THERMAL_SERVER_DIR",
+                             "/opt/atlas/repo/server")
+if REPO_SERVER not in sys.path:
+    sys.path.insert(0, REPO_SERVER)
+import thermal  # noqa: E402
+
+ENV_FILE = "/opt/atlas/repo/.env"
+HISTORY_DIR = thermal.HISTORY_DIR
+SAMPLE_S = 30
+WARN_C = 75
+HIGH_C = 85
+CRIT_C = 92
+STOP_C = 90
+STOP_SAMPLES = 4
+POWEROFF_C = 96
+POWEROFF_SAMPLES = 2
+FAN_FAULT_C = 65
+FAN_FAULT_RPM = 100
+BAT_WARN_C = 45
+RESEND_S = 900
+KEEP_DAYS = 7
+STOP_UNITS = ("jellyfin", "nextcloud")
+
+
+def log(message: str) -> None:
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), message, flush=True)
+
+
+def load_telegram() -> tuple[str, list[int]]:
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    ids = os.environ.get("TELEGRAM_ALLOWED_USER_IDS", "").strip()
+    if (not token or not ids) and os.access(ENV_FILE, os.R_OK):
+        try:
+            with open(ENV_FILE, encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    key, _, value = line.partition("=")
+                    key = key.strip()
+                    value = value.strip().strip("'\"")
+                    if key == "TELEGRAM_BOT_TOKEN" and not token:
+                        token = value
+                    elif key == "TELEGRAM_ALLOWED_USER_IDS" and not ids:
+                        ids = value
+        except OSError:
+            pass
+    chats: list[int] = []
+    for chunk in ids.replace(";", ",").split(","):
+        chunk = chunk.strip()
+        if chunk.isdigit():
+            chats.append(int(chunk))
+    return token, chats
+
+
+def send_telegram(token: str, chat_id: int | None, text: str) -> None:
+    if not token or chat_id is None:
+        return
+    data = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
+    request = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/sendMessage", data=data)
+    try:
+        with urllib.request.urlopen(request, timeout=15) as resp:
+            resp.read()
+    except Exception as exc:  # red/Telegram caídos: no matar el vigilante
+        log(f"Telegram falló: {type(exc).__name__}")
+
+
+def append_history(snap: dict) -> None:
+    path = os.path.join(HISTORY_DIR, f"history-{time.strftime('%Y%m%d')}.jsonl")
+    point = {
+        "ts": int(time.time()),
+        "pkg": (snap.get("cpu") or {}).get("package_c"),
+        "pch": (snap.get("pch") or {}).get("celsius"),
+        "bat": (snap.get("battery") or {}).get("celsius"),
+        "rpm": (snap.get("fan") or {}).get("rpm"),
+    }
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(point, separators=(",", ":")) + "\n")
+        os.chmod(path, 0o644)
+    except OSError as exc:
+        log(f"histórico: {type(exc).__name__}")
+        return
+    cutoff = time.time() - KEEP_DAYS * 86400
+    try:
+        names = os.listdir(HISTORY_DIR)
+    except OSError:
+        return
+    for name in names:
+        if not (name.startswith("history-") and name.endswith(".jsonl")):
+            continue
+        full = os.path.join(HISTORY_DIR, name)
+        try:
+            if os.path.getmtime(full) < cutoff:
+                os.remove(full)
+        except OSError:
+            pass
+
+
+def write_state(state: dict) -> None:
+    path = os.path.join(HISTORY_DIR, "state.json")
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, separators=(",", ":"))
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except OSError as exc:
+        log(f"estado: {type(exc).__name__}")
+
+
+def level_for(pkg: float | None, bat: float | None,
+              fan_fault: bool) -> str:
+    if fan_fault or (pkg is not None and pkg >= CRIT_C):
+        return "critical"
+    if pkg is not None and pkg >= HIGH_C:
+        return "high"
+    if (pkg is not None and pkg >= WARN_C) or (
+            bat is not None and bat >= BAT_WARN_C):
+        return "warn"
+    return "ok"
+
+
+def stop_services() -> bool:
+    try:
+        uid = pwd.getpwnam("services").pw_uid
+    except KeyError:
+        log("usuario services no existe")
+        return False
+    ok = True
+    env = {"XDG_RUNTIME_DIR": f"/run/user/{uid}",
+           "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+    for unit in STOP_UNITS:
+        try:
+            proc = subprocess.run(
+                ["runuser", "-u", "services", "--",
+                 "systemctl", "--user", "--no-pager", "stop", unit],
+                env=env, capture_output=True, text=True, timeout=60)
+            log(f"stop {unit}: rc={proc.returncode}")
+            ok = ok and proc.returncode == 0
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            log(f"stop {unit}: {type(exc).__name__}")
+            ok = False
+    return ok
+
+
+def alert_text(level: str, snap: dict, extra: str = "") -> str:
+    cpu = snap.get("cpu") or {}
+    pch = snap.get("pch") or {}
+    fan = snap.get("fan") or {}
+    lines = [
+        f"🌡️ atlas-hub · {level.upper()}",
+        f"CPU {cpu.get('package_c')} °C · PCH {pch.get('celsius')} °C · "
+        f"ventilador {fan.get('rpm')} RPM",
+    ]
+    if extra:
+        lines.append(extra)
+    return "\n".join(lines)
+
+
+def main() -> None:
+    token, chats = load_telegram()
+    chat_id = chats[0] if chats else None
+    os.makedirs(HISTORY_DIR, exist_ok=True)
+    log(f"atlas-thermal arrancado (telegram={'sí' if chat_id else 'no'})")
+
+    last_level = "ok"
+    last_sent = 0.0
+    stop_count = 0
+    poweroff_count = 0
+    services_stopped = False
+    powered_off = False
+
+    while True:
+        try:
+            snap = thermal.snapshot()
+            pkg = (snap.get("cpu") or {}).get("package_c")
+            bat = (snap.get("battery") or {}).get("celsius")
+            rpm = (snap.get("fan") or {}).get("rpm")
+            fan_fault = (pkg is not None and pkg >= FAN_FAULT_C
+                         and (rpm is None or rpm < FAN_FAULT_RPM))
+            level = level_for(pkg, bat, fan_fault)
+            append_history(snap)
+
+            now = time.time()
+            changed = level != last_level
+            if changed or (level != "ok" and now - last_sent >= RESEND_S):
+                extra = ""
+                if level == "ok":
+                    extra = "Vuelve a la normalidad."
+                elif fan_fault:
+                    extra = "⚠️ Ventilador parado con el CPU caliente."
+                send_telegram(token, chat_id, alert_text(level, snap, extra))
+                if changed:
+                    log(f"nivel {last_level} -> {level}")
+                last_sent = now
+                last_level = level
+
+            stop_count = (stop_count + 1
+                          if pkg is not None and pkg >= STOP_C else 0)
+            if stop_count >= STOP_SAMPLES and not services_stopped:
+                ok = stop_services()
+                services_stopped = True
+                msg = ("🔥 CPU sostenido ≥90 °C: Jellyfin y Nextcloud detenidos."
+                       if ok else
+                       "⚠️ CPU ≥90 °C y no se pudieron parar los servicios.")
+                send_telegram(token, chat_id, alert_text(level, snap, msg))
+                log(msg)
+
+            poweroff_count = (poweroff_count + 1
+                              if pkg is not None and pkg >= POWEROFF_C else 0)
+            if poweroff_count >= POWEROFF_SAMPLES and not powered_off:
+                powered_off = True
+                msg = "🛑 CPU sostenido ≥96 °C: apagado ordenado del hub."
+                send_telegram(token, chat_id, alert_text(level, snap, msg))
+                log(msg)
+                write_state({"level": level, "updated_at": thermal.iso_utc(),
+                             "services_stopped": services_stopped,
+                             "fan_fault": fan_fault, "poweroff": True})
+                try:
+                    subprocess.run(["systemctl", "poweroff"], timeout=30)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    log(f"poweroff: {type(exc).__name__}")
+                time.sleep(10)
+
+            write_state({
+                "level": level,
+                "updated_at": thermal.iso_utc(),
+                "services_stopped": services_stopped,
+                "fan_fault": fan_fault,
+                "package_c": pkg,
+                "pch_c": (snap.get("pch") or {}).get("celsius"),
+                "battery_c": bat,
+                "fan_rpm": rpm,
+                "stop_count": stop_count,
+                "poweroff_count": poweroff_count,
+            })
+        except Exception as exc:  # el vigilante no muere por una lectura
+            log(f"error: {type(exc).__name__}: {exc}")
+        time.sleep(SAMPLE_S)
+
+
+if __name__ == "__main__":
+    main()
