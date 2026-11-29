@@ -23,6 +23,88 @@ export interface RestartResp {
   output: string
 }
 
+export interface FanCurve {
+  min_rpm: number
+  max_rpm: number
+  low_temp: number
+  high_temp: number
+  max_temp: number
+}
+
+export interface CurveResp {
+  ok: boolean
+  curve?: FanCurve
+  fan_rpm?: number | null
+  fan_manual?: number | null
+  error?: string | null
+}
+
+/** Aplica la curva del ventilador (solo app Tauri; SSH con clave restringida). */
+export const applyFanCurve = (curve: FanCurve) =>
+  invoke<CurveResp>('set_fan_curve', { curve })
+
+export interface ThermalPoint {
+  ts: number
+  pkg: number | null
+  pch: number | null
+  bat: number | null
+  rpm: number | null
+}
+
+export interface ThermalSnapshot {
+  generated_at: string
+  cpu: {
+    package_c: number | null
+    max_c: number | null
+    cores: { label: string; celsius: number }[]
+  }
+  pch: { label: string; celsius: number } | null
+  battery: {
+    celsius: number | null
+    cap_pct: number | null
+    status: string | null
+    cycles: number | null
+    health_pct: number | null
+  } | null
+  fan: {
+    rpm: number | null
+    manual: number | null
+    min_rpm: number | null
+    max_rpm: number | null
+  }
+  curve: {
+    min_fan1_speed?: number
+    max_fan1_speed?: number
+    low_temp?: number
+    high_temp?: number
+    max_temp?: number
+    polling_interval?: number
+  }
+  cpu_limits: {
+    no_turbo: number | null
+    max_perf_pct: number | null
+    governor: string | null
+    cur_freq_khz: number | null
+  }
+  resources: {
+    load: number[] | null
+    mem_used_pct: number | null
+    disk_free_b: number | null
+    uptime_s: number | null
+  }
+  alerts: {
+    level?: string
+    updated_at?: string
+    services_stopped?: boolean
+    fan_fault?: boolean
+  } | null
+}
+
+export interface ThermalHistory {
+  hours: number
+  points: ThermalPoint[]
+}
+
 /** Reinicia el relay por SSH (solo app Tauri; comando fijo en authorized_keys). */
 export const restartRelay = () => invoke<RestartResp>('restart_relay')
 

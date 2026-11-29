@@ -462,3 +462,42 @@ body::before {
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+/* ------- temperatura ------- */
+.spark {
+  width: 100%;
+  height: 46px;
+  margin: 8px 0 4px;
+  color: var(--cyan);
+  opacity: 0.9;
+}
+.curve-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: 12px 0;
+}
+.curve-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.curve-grid input {
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(4, 16, 24, 0.8);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.curve-grid input:focus {
+  outline: none;
+  border-color: rgba(63, 216, 255, 0.55);
+  box-shadow: 0 0 0 2px rgba(63, 216, 255, 0.12);
+}

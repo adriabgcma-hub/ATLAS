@@ -12,6 +12,7 @@
 //! backend valida la ruta (`/v1/...`) y añade la base fija. El reinicio del
 //! relay (SSH con clave restringida) llega en F3 y será un comando fijo.
 
+use std::process::Stdio;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex, OnceLock,
@@ -184,6 +185,126 @@ fn ssh_key_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         .app_config_dir()
         .map(|dir| dir.join("keys").join("panel_ed25519"))
         .map_err(|err| format!("no se pudo resolver Application Support: {err}"))
+}
+
+fn thermal_key_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|dir| dir.join("keys").join("thermal_ed25519"))
+        .map_err(|err| format!("no se pudo resolver Application Support: {err}"))
+}
+
+/// Curva del ventilador que envía el panel. Rust valida otra vez: la UI no es
+/// una frontera de seguridad y el servidor también valida.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct FanCurve {
+    min_rpm: u32,
+    max_rpm: u32,
+    low_temp: u32,
+    high_temp: u32,
+    max_temp: u32,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct CurveResult {
+    ok: bool,
+    #[serde(default)]
+    curve: Option<Value>,
+    #[serde(default)]
+    fan_rpm: Option<i64>,
+    #[serde(default)]
+    fan_manual: Option<i64>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+fn validate_curve(curve: &FanCurve) -> Result<(), String> {
+    if !(1300..=3000).contains(&curve.min_rpm) {
+        return Err("RPM mínimo fuera de 1300–3000".to_string());
+    }
+    if !(3000..=6200).contains(&curve.max_rpm) {
+        return Err("RPM máximo fuera de 3000–6200".to_string());
+    }
+    if curve.min_rpm >= curve.max_rpm {
+        return Err("El RPM mínimo debe ser menor que el máximo".to_string());
+    }
+    if !(45..=70).contains(&curve.low_temp) {
+        return Err("low_temp fuera de 45–70 °C".to_string());
+    }
+    if !(46..=80).contains(&curve.high_temp) {
+        return Err("high_temp fuera de 46–80 °C".to_string());
+    }
+    if !(47..=85).contains(&curve.max_temp) {
+        return Err("max_temp fuera de 47–85 °C".to_string());
+    }
+    if !(curve.low_temp < curve.high_temp && curve.high_temp < curve.max_temp) {
+        return Err("Las temperaturas deben cumplir low < high < max".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_fan_curve(app: AppHandle, curve: FanCurve) -> Result<CurveResult, String> {
+    validate_curve(&curve)?;
+    let key = thermal_key_path(&app)?;
+    run_set_curve(&key, &curve).await
+}
+
+/// Aplica la curva por SSH con la clave restringida: el comando forzado del
+/// servidor lee el JSON de stdin y solo puede ejecutar el helper validado.
+async fn run_set_curve(key: &std::path::Path, curve: &FanCurve) -> Result<CurveResult, String> {
+    if !key.exists() {
+        return Err(format!(
+            "falta la clave SSH de la curva en {}; instálala (ver docs/panel-app-plan.md)",
+            key.display()
+        ));
+    }
+
+    let mut command = tokio::process::Command::new("/usr/bin/ssh");
+    command
+        .arg("-T")
+        .arg("-i")
+        .arg(key)
+        .arg("-o")
+        .arg("IdentitiesOnly=yes")
+        .arg("-o")
+        .arg("BatchMode=yes")
+        .arg("-o")
+        .arg("ConnectTimeout=8")
+        .arg("-o")
+        .arg("StrictHostKeyChecking=yes")
+        .arg(PANEL_SSH_HOST)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    let mut child = command
+        .spawn()
+        .map_err(|err| format!("no se pudo ejecutar ssh: {err}"))?;
+    let payload =
+        serde_json::to_vec(curve).map_err(|err| format!("curva no serializable: {err}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use tokio::io::AsyncWriteExt;
+        stdin
+            .write_all(&payload)
+            .await
+            .map_err(|err| format!("no se pudo enviar la curva: {err}"))?;
+        drop(stdin);
+    }
+
+    let output = tokio::time::timeout(SSH_TIMEOUT, child.wait_with_output())
+        .await
+        .map_err(|_| "tiempo de espera agotado al aplicar la curva".to_string())?
+        .map_err(|err| format!("ssh falló: {err}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+
+    if let Ok(parsed) = serde_json::from_str::<CurveResult>(&stdout) {
+        return Ok(parsed);
+    }
+    let detail = if stderr.is_empty() { stdout } else { stderr };
+    Err(format!("respuesta inesperada del servidor: {detail}"))
 }
 
 /// Reinicia `atlas-relay.service` por SSH con la clave restringida del panel.
@@ -539,6 +660,7 @@ fn main() {
             api_get,
             api_post,
             restart_relay,
+            set_fan_curve,
             pending_restart,
             clear_restart_request
         ])
@@ -643,6 +765,75 @@ mod tests {
             validate_path("/v1/logs?tail=140").unwrap(),
             "/v1/logs?tail=140"
         );
+    }
+
+    #[test]
+    fn valida_curva_correcta() {
+        let curve = super::FanCurve {
+            min_rpm: 1300,
+            max_rpm: 6200,
+            low_temp: 45,
+            high_temp: 50,
+            max_temp: 80,
+        };
+        assert!(super::validate_curve(&curve).is_ok());
+    }
+
+    #[test]
+    fn rechaza_curvas_invalidas() {
+        let base = super::FanCurve {
+            min_rpm: 1300,
+            max_rpm: 6200,
+            low_temp: 45,
+            high_temp: 50,
+            max_temp: 80,
+        };
+        let cases = [
+            super::FanCurve {
+                min_rpm: 5000,
+                ..base.clone()
+            },
+            super::FanCurve {
+                max_rpm: 2000,
+                ..base.clone()
+            },
+            super::FanCurve {
+                min_rpm: 900,
+                ..base.clone()
+            },
+            super::FanCurve {
+                max_rpm: 7000,
+                ..base.clone()
+            },
+            super::FanCurve {
+                low_temp: 40,
+                ..base.clone()
+            },
+            super::FanCurve {
+                high_temp: 86,
+                ..base.clone()
+            },
+            super::FanCurve {
+                max_temp: 90,
+                ..base.clone()
+            },
+            super::FanCurve {
+                low_temp: 60,
+                high_temp: 55,
+                ..base.clone()
+            },
+            super::FanCurve {
+                high_temp: 82,
+                max_temp: 81,
+                ..base.clone()
+            },
+        ];
+        for curve in cases {
+            assert!(
+                super::validate_curve(&curve).is_err(),
+                "debería rechazar {curve:?}"
+            );
+        }
     }
 
     #[test]

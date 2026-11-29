@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import {
-  IN_TAURI, clearPendingRestart, fetchHefestoStatus, fmtDuration, gb,
+  IN_TAURI, applyFanCurve, clearPendingRestart, fetchHefestoStatus, fmtDuration, gb,
   hasPendingRestart, j, post, restartRelay, suspendHefesto, usePoll,
-  type HefestoStatus, type Health, type LogsResp, type OpResp,
-  type SessionResp, type Snapshot, type Stats,
+  type FanCurve, type HefestoStatus, type Health, type LogsResp, type OpResp,
+  type SessionResp, type Snapshot, type Stats, type ThermalHistory,
+  type ThermalSnapshot,
 } from './api'
 import {
-  Card, ConfirmCard, HefestoCard, LogsCard, PeticionesCard,
-  PortsCard, RelayCard, RestartCard, ServicesCard, UnitsCard,
+  Card, ConfirmCard, CurveEditor, HefestoCard, LogsCard, PeticionesCard,
+  PortsCard, RelayCard, RestartCard, ServicesCard, ThermalCard, UnitsCard,
 } from './components/Cards'
 
 interface Pending { op: string; kind: string; summary: string }
@@ -44,6 +45,10 @@ export default function App() {
   const { data: logs } = usePoll<{ lines: string[]; total: number }>(
     () => j<LogsResp>('/v1/logs?tail=140'), 2000)
   const { data: hefesto } = usePoll<HefestoStatus>(() => fetchHefestoStatus(), 2000)
+  const { data: thermal } = usePoll<ThermalSnapshot>(
+    () => j<ThermalSnapshot>('/v1/thermal'), 5000)
+  const { data: thermalHistory } = usePoll<ThermalHistory>(
+    () => j<ThermalHistory>('/v1/thermal/history?hours=24'), 60000)
 
   const [pending, setPending] = useState<Pending | null>(null)
   const [resolving, setResolving] = useState(false)
@@ -109,6 +114,33 @@ export default function App() {
     }
   }, [flash])
 
+  const [curveOpen, setCurveOpen] = useState(false)
+  const [curveBusy, setCurveBusy] = useState(false)
+  const doApplyCurve = useCallback(async (curve: FanCurve) => {
+    setCurveBusy(true)
+    try {
+      const res = await applyFanCurve(curve)
+      if (res.ok) {
+        flash(`Curva aplicada · ${res.fan_rpm ?? '—'} RPM`)
+        setCurveOpen(false)
+      } else {
+        flash(`No se aplicó: ${res.error ?? 'sin detalle'}`, true)
+      }
+    } catch (exc) {
+      flash(`No se pudo aplicar: ${(exc as Error).message}`, true)
+    } finally {
+      setCurveBusy(false)
+    }
+  }, [flash])
+
+  const initialCurve = useMemo<FanCurve>(() => ({
+    min_rpm: thermal?.curve.min_fan1_speed ?? 1300,
+    max_rpm: thermal?.curve.max_fan1_speed ?? 6200,
+    low_temp: thermal?.curve.low_temp ?? 45,
+    high_temp: thermal?.curve.high_temp ?? 50,
+    max_temp: thermal?.curve.max_temp ?? 80,
+  }), [thermal])
+
   const ask = useCallback(async (kind: 'service' | 'cancel_all',
                                  fields: Record<string, string>) => {
     try {
@@ -154,6 +186,8 @@ export default function App() {
             Mac viven en los KPIs: no se duplican en una tarjeta. */}
         <RelayCard health={health} stats={stats} relayUnit={relayUnit} />
         <HefestoCard status={hefesto} busy={suspending} onSuspend={doSuspend} />
+        <ThermalCard thermal={thermal} history={thermalHistory?.points ?? []}
+                     onEdit={() => setCurveOpen(true)} />
         <UnitsCard snap={snap} onAct={(unit, verb) => ask('service', { unit, verb })} />
         <ServicesCard snap={snap} />
         <PortsCard snap={snap} />
@@ -162,7 +196,8 @@ export default function App() {
         <LogsCard lines={logs?.lines ?? []} total={logs?.total ?? 0} />
       </>
     )
-  }, [snap, sysErr, health, stats, session, logs, hefesto, ask, suspending, doSuspend])
+  }, [snap, sysErr, health, stats, session, logs, hefesto, ask, suspending,
+      doSuspend, thermal, thermalHistory])
 
   const units = snap?.units ?? []
   const res = snap?.resources
@@ -232,6 +267,10 @@ export default function App() {
                      onCancel={cancelRestart}
                      onNext={() => setRestartStep(2)}
                      onRestart={doRestart} />
+      )}
+      {curveOpen && IN_TAURI && (
+        <CurveEditor initial={initialCurve} busy={curveBusy}
+                     onCancel={() => setCurveOpen(false)} onApply={doApplyCurve} />
       )}
       {toast && <div className={`toast${toast.err ? ' err' : ''}`}>{toast.text}</div>}
     </div>

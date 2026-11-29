@@ -1,4 +1,10 @@
-import type { Health, HefestoStatus, Snapshot, Stats, Unit } from '../api'
+import { useState } from 'react'
+import type { ChangeEvent } from 'react'
+import type {
+  FanCurve, Health, HefestoStatus, Snapshot, Stats, ThermalPoint,
+  ThermalSnapshot, Unit,
+} from '../api'
+import { IN_TAURI } from '../api'
 import { dotClass, unitLabel } from './format'
 import { openExternal } from '../api'
 
@@ -224,6 +230,152 @@ export function RestartCard({ step, busy, onCancel, onNext, onRestart }: {
           <button className="btn allow" disabled={busy} onClick={onNext}>Continuar</button>
         )}
       </div>
+    </div>
+  )
+}
+
+const celsius = (value: number | null | undefined) =>
+  value == null ? '—' : value.toFixed(1).replace('.', ',')
+
+function Sparkline({ points }: { points: ThermalPoint[] }) {
+  const values = points
+    .map(p => p.pkg)
+    .filter((v): v is number => v != null && Number.isFinite(v))
+  if (values.length < 2) return <div className="empty">Sin histórico todavía.</div>
+  const min = Math.min(...values) - 2
+  const max = Math.max(...values) + 2
+  const span = Math.max(4, max - min)
+  const step = 100 / (values.length - 1)
+  const path = values
+    .map((v, i) => `${(i * step).toFixed(2)},${(100 - ((v - min) / span) * 100).toFixed(2)}`)
+    .join(' ')
+  return (
+    <svg className="spark" viewBox="0 0 100 100" preserveAspectRatio="none"
+         role="img" aria-label="Histórico de temperatura">
+      <polyline points={path} fill="none" stroke="currentColor" strokeWidth="1.6"
+                vectorEffect="non-scaling-stroke" />
+    </svg>
+  )
+}
+
+/** Temperatura del hub: sensores, ventilador, curva, alertas e histórico. */
+export function ThermalCard({ thermal, history, onEdit }: {
+  thermal: ThermalSnapshot | null
+  history: ThermalPoint[]
+  onEdit: () => void
+}) {
+  const level = thermal?.alerts?.level ?? 'sin datos'
+  const fan = thermal?.fan
+  const curve = thermal?.curve ?? {}
+  const bat = thermal?.battery
+  return (
+    <Card title="Temperatura" badge={level} tone={level === 'critical' ? 'err' : undefined}>
+      <div className="metrics">
+        <div className="metric"><div className="k">CPU</div>
+          <div className="v">{celsius(thermal?.cpu.package_c)} °C</div></div>
+        <div className="metric"><div className="k">PCH</div>
+          <div className="v">{celsius(thermal?.pch?.celsius)} °C</div></div>
+        <div className="metric"><div className="k">Batería</div>
+          <div className="v">{celsius(bat?.celsius)} °C</div></div>
+        <div className="metric"><div className="k">Ventilador</div>
+          <div className="v">{fan?.rpm ?? '—'} <small>RPM</small></div></div>
+      </div>
+      <Sparkline points={history} />
+      <div className="sub">
+        Curva {curve.min_fan1_speed ?? '—'}–{curve.max_fan1_speed ?? '—'} RPM ·
+        {' '}{curve.low_temp ?? '—'}/{curve.high_temp ?? '—'}/{curve.max_temp ?? '—'} °C ·
+        {' '}ventilador {fan?.manual === 1 ? 'manual' : 'automático'}
+      </div>
+      {bat?.health_pct != null && (
+        <div className="sub">
+          Batería {bat.cap_pct ?? '—'} % · {bat.cycles ?? '—'} ciclos · salud {bat.health_pct} %
+        </div>
+      )}
+      {thermal?.alerts?.services_stopped && (
+        <div className="sub">Servicios detenidos por temperatura; reinícialos a mano.</div>
+      )}
+      {IN_TAURI ? (
+        <button className="btn" onClick={onEdit}>Ajustar curva</button>
+      ) : (
+        <div className="sub">El editor de curva está en la app macOS.</div>
+      )}
+    </Card>
+  )
+}
+
+/** Editor de la curva del ventilador con doble confirmación (solo app). */
+export function CurveEditor({ initial, busy, onCancel, onApply }: {
+  initial: FanCurve
+  busy: boolean
+  onCancel: () => void
+  onApply: (curve: FanCurve) => void
+}) {
+  const [curve, setCurve] = useState<FanCurve>(initial)
+  const [step, setStep] = useState<1 | 2>(1)
+  const [error, setError] = useState<string | null>(null)
+
+  const change = (key: keyof FanCurve) => (event: ChangeEvent<HTMLInputElement>) => {
+    setCurve(prev => ({ ...prev, [key]: Number(event.target.value) }))
+    setError(null)
+  }
+
+  const validate = (): string | null => {
+    if (!(curve.min_rpm >= 1300 && curve.min_rpm <= 3000)) return 'RPM mínimo: 1300–3000'
+    if (!(curve.max_rpm >= 3000 && curve.max_rpm <= 6200)) return 'RPM máximo: 3000–6200'
+    if (curve.min_rpm >= curve.max_rpm) return 'El RPM mínimo debe ser menor que el máximo'
+    if (!(curve.low_temp >= 45 && curve.low_temp <= 70)) return 'low_temp: 45–70 °C'
+    if (!(curve.high_temp >= 46 && curve.high_temp <= 80)) return 'high_temp: 46–80 °C'
+    if (!(curve.max_temp >= 47 && curve.max_temp <= 85)) return 'max_temp: 47–85 °C'
+    if (!(curve.low_temp < curve.high_temp && curve.high_temp < curve.max_temp)) {
+      return 'Debe cumplirse low < high < max'
+    }
+    return null
+  }
+
+  const next = () => {
+    const problem = validate()
+    if (problem) { setError(problem); return }
+    setStep(2)
+  }
+
+  const final = step === 2
+  return (
+    <div className="confirm-card">
+      <h3>{final ? 'Confirmación final' : 'Curva del ventilador'}</h3>
+      {final ? (
+        <>
+          <p>
+            Se aplicará {curve.min_rpm}–{curve.max_rpm} RPM con rampa
+            {' '}{curve.low_temp}/{curve.high_temp}/{curve.max_temp} °C.
+            mbpfan se reinicia y el ventilador vuelve al control manual.
+          </p>
+          <div className="actions">
+            <button className="btn deny" disabled={busy} onClick={() => setStep(1)}>Volver</button>
+            <button className="btn danger" disabled={busy} onClick={() => onApply(curve)}>
+              {busy ? 'Aplicando…' : 'Sí, aplicar'}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p>
+            mbpfan sube por encima de <b>high_temp</b> y llega al máximo en
+            {' '}<b>max_temp</b>; <b>low_temp</b> es el suelo de histéresis.
+          </p>
+          <div className="curve-grid">
+            <label>RPM mínimo<input type="number" value={curve.min_rpm} onChange={change('min_rpm')} /></label>
+            <label>RPM máximo<input type="number" value={curve.max_rpm} onChange={change('max_rpm')} /></label>
+            <label>low_temp °C<input type="number" value={curve.low_temp} onChange={change('low_temp')} /></label>
+            <label>high_temp °C<input type="number" value={curve.high_temp} onChange={change('high_temp')} /></label>
+            <label>max_temp °C<input type="number" value={curve.max_temp} onChange={change('max_temp')} /></label>
+          </div>
+          {error && <div className="sub" style={{ color: 'var(--red)' }}>{error}</div>}
+          <div className="actions">
+            <button className="btn deny" disabled={busy} onClick={onCancel}>Cancelar</button>
+            <button className="btn allow" disabled={busy} onClick={next}>Continuar</button>
+          </div>
+        </>
+      )}
     </div>
   )
 }
