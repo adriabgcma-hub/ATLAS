@@ -44,8 +44,10 @@ COMPOSE_TARGETS = ("app", "db")
 HELPER = "/usr/local/lib/atlas/panel-docker.sh"
 
 DEFAULT_SYSTEM_UNITS = ("ssh.service,avahi-daemon.service,ufw.service,"
-                        "atlas-relay.service,mbpfan.service,"
-                        "atlas-thermal.service")
+                        "atlas-relay.service")
+# Las unidades de protección térmica se observan siempre, aunque
+# PANEL_SYSTEM_UNITS venga definido en el .env.
+THERMAL_UNITS = ("mbpfan.service", "atlas-thermal.service")
 # Lista blanca de acciones VACÍA en atlas-hub: sin reglas polkit para el
 # usuario `atlas`, ninguna acción `systemctl` del relay puede prosperar.
 # Se rellena por entorno (PANEL_ACTION_UNITS) a medida que se integren
@@ -130,6 +132,9 @@ class SystemMonitor:
 
     def __init__(self, log_panel=None) -> None:
         self.system_units = _env_list("PANEL_SYSTEM_UNITS", DEFAULT_SYSTEM_UNITS)
+        for unit in THERMAL_UNITS:
+            if unit not in self.system_units:
+                self.system_units.append(unit)
         self.action_units = set(_env_list("PANEL_ACTION_UNITS", DEFAULT_ACTION_UNITS))
         self.service_probes = _parse_probes(
             os.environ.get("PANEL_SERVICE_PROBES", ""))

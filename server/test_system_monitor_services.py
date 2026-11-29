@@ -62,6 +62,15 @@ class TestServiceProbes(unittest.TestCase):
             mon = system_monitor.SystemMonitor()
         self.assertEqual(mon.service_probes, {"nextcloud": NEXTCLOUD})
 
+    def test_unidades_termicas_siempre_observadas(self):
+        with mock.patch.dict(os.environ,
+                             {"PANEL_SYSTEM_UNITS": "ssh.service"},
+                             clear=True):
+            mon = system_monitor.SystemMonitor()
+        self.assertEqual(mon.system_units,
+                         ["ssh.service", "mbpfan.service",
+                          "atlas-thermal.service"])
+
     def test_sin_probes_vacio(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             mon = system_monitor.SystemMonitor()
