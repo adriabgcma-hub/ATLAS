@@ -76,6 +76,19 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
   contraseña.
 - Rotación: eliminar la línea y regenerar la clave.
 
+### Clave de la curva del ventilador (2026-11-29)
+
+- Segunda clave `ed25519` dedicada, sin passphrase y fuera del repo:
+  `~/Library/Application Support/com.atlas.panel/keys/thermal_ed25519`.
+- Línea en `authorized_keys` con comando forzado
+  `sudo /usr/local/sbin/atlas-set-curve` (sin PTY ni reenvíos) y sudoers
+  acotado `/etc/sudoers.d/atlas-panel-curve`.
+- La curva viaja como **JSON por stdin**; el helper valida cinco enteros (RPM
+  1300–6200 y temperaturas 45–85 con `low < high < max`), reescribe
+  `/etc/mbpfan.conf` de forma atómica y comprueba que mbpfan queda en manual.
+  La clave no puede abrir shell ni ejecutar nada más. La clave de reinicio no
+  se reutiliza: radios de acción separados.
+
 ## 5. Watchdog en el servidor (independiente del Mac)
 
 - `deploy/server/atlas-healthcheck.py` (solo stdlib) +
@@ -384,6 +397,23 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
   `cargo fmt -p atlas-panel -- --check`, bundle firmado (14,63 MiB) e instalado
   con `ditto` en `~/Applications`; el usuario confirmó abrir/cerrar, foco al
   abrir y el flujo de reinicio (incluida la cancelación) desde la app.
+
+### F6: temperatura y curva (2026-11-29)
+
+- Tarjeta «Temperatura» (web y app): CPU/PCH/batería, RPM y modo del
+  ventilador, curva, salud de batería, alertas y una sparkline de 24 h desde
+  `/v1/thermal/history`; las unidades `mbpfan` y `atlas-thermal` aparecen en
+  Servicios.
+- Editor de curva (solo app macOS, doble confirmación): cinco valores
+  validados en React, otra vez en Rust (`set_fan_curve`) y otra en el helper
+  (`atlas-set-curve`). Tras aplicar se refresca `/v1/thermal`.
+- Transporte: `api_get` para lecturas; SSH `-T` con `IdentitiesOnly=yes` y la
+  clave `thermal_ed25519` escribiendo el JSON por stdin.
+- Verificación: `cargo test -p atlas-panel` (4 pasan, 2 ignoradas),
+  `cargo fmt --check`, build del panel web y prueba real del helper (curva
+  válida aplicada y curva inválida rechazada). Bundle firmado (13 MB) con
+  identidad Apple Development, instalado en `~/Applications/Hub Panel.app` y
+  firma profunda válida; confirmación visual del usuario pendiente.
 
 ## 8. Pruebas
 

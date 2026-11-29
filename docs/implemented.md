@@ -503,6 +503,13 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 - **Descripción:** instalación de `lm-sensors` y `mbpfan` con curva versionada (`deploy/atlas-hub/thermal/mbpfan.conf`): mínimo 1300 RPM, rampa desde 50 °C y máximo a 80 °C. La semántica real de mbpfan 2.4 rampa entre `high_temp` y `max_temp`, con `low_temp` como suelo de histéresis. Drop-in de systemd que devuelve el ventilador al SMC si el demonio muere sin señal; `atlas-cpu-power.service` apaga el turbo y fija `max_perf_pct=90`; `/usr/local/bin/atlas-thermal-report` resume temperaturas, ventilador, curva y límites. **Verificado:** servicios activos, ventilador a 1293 RPM en manual con el paquete a 47 °C, `no_turbo=1` y `max_perf_pct=90`. Sin prueba de carga: calibración pendiente.
 - **Documentación relacionada:** `docs/atlas-hub.md` §2.
 
+### Protección térmica completa: vigilancia, /hub y curva desde el panel
+
+- **Commit:** serie `d9bdb0f`, `d33270a`, `bbe3c15`, `166e756`, `a317e9c`
+- **Fecha:** `2026-11-29`
+- **Descripción:** fase 2 y 3 de la protección térmica. **Servidor:** `atlas-thermal.service` (root) muestrea cada 30 s, escribe histórico de 7 días y estado en `/var/lib/atlas-thermal`, avisa por Telegram a 75/85/92 °C, detiene Jellyfin/Nextcloud tras 2 min a ≥90 °C y apaga ordenado tras 1 min a ≥96 °C; detecta ventilador parado con CPU caliente. **Relay:** módulo `thermal` (solo lectura de sysfs), endpoints `/v1/thermal`, `/v1/thermal/history?hours=N` y `/v1/hub`, comando `/hub` (`/estado`) en Telegram y app; `mbpfan` y `atlas-thermal` se observan siempre en el snapshot. **Curva desde el panel:** helper `atlas-set-curve` (root, JSON por stdin, rangos validados) con clave SSH dedicada `thermal_ed25519` y sudoers acotado; editor de cinco valores en Hub Panel con doble confirmación y validación en React, Rust y helper. **Verificación:** prueba de carga real 4 hilos/90 s → meseta 64 °C (PCH 56) y ventilador ~2350 RPM; 19 pruebas Python y 4 Rust OK; `/hub` probado por la API; helper probado con curva válida e inválida; bundle firmado (13 MB) instalado y firma profunda válida.
+- **Documentación relacionada:** `docs/atlas-hub.md` §2, `docs/relay-api.md`, `docs/panel-app-plan.md` §4 y §7.
+
 ## Plantilla para futuras implementaciones
 
 ### Nombre exacto del commit

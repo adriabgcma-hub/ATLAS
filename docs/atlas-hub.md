@@ -64,9 +64,24 @@ idempotente `install-thermal.sh`):
   `max_perf_pct` al 90 %.
 - **Informe:** `/usr/local/bin/atlas-thermal-report` (solo lectura) muestra
   temperaturas de CPU, PCH y batería, RPM y modo del ventilador, curva y límites.
-- **Verificación (2026-11-26):** ambos servicios activos; ventilador a 1293 RPM
-  en modo manual con el paquete a 47 °C; `no_turbo=1` y `max_perf_pct=90`. Sin
-  prueba de carga: la calibración fina de la curva queda pendiente.
+- **Vigilante `atlas-thermal.service` (2026-11-29):** muestrea cada 30 s, escribe
+  histórico de 7 días y estado en `/var/lib/atlas-thermal` y aplica la política
+  aprobada: avisos Telegram a 75/85/92 °C (anti-spam 15 min), parada de Jellyfin
+  y Nextcloud tras 2 min a ≥90 °C, apagado ordenado tras 1 min a ≥96 °C y aviso
+  crítico si el ventilador está parado con el CPU a ≥65 °C.
+- **Curva desde el panel:** `atlas-set-curve` (root, comando forzado por SSH con
+  la clave `thermal_ed25519` y sudoers acotado) recibe la curva por stdin como
+  JSON, valida rangos (RPM 1300–6200; temperaturas 45–85 ordenadas), reescribe
+  `/etc/mbpfan.conf` de forma atómica y comprueba que mbpfan queda en manual.
+- **API:** `/v1/thermal`, `/v1/thermal/history?hours=N` y `/v1/hub` en el relay;
+  comando `/hub` (`/estado`) en Telegram y en la app.
+- **Verificación (2026-11-26/29):** servicios activos; ventilador a ~1300 RPM en
+  manual con el paquete a 47 °C; `no_turbo=1` y `max_perf_pct=90`. Prueba de
+  carga real (4 hilos, 90 s): meseta de **64 °C** (PCH 56 °C) y ventilador
+  subiendo a ~2350 RPM; helper probado con curva válida e inválida (rechazada).
+- **Pendiente:** los `CPUQuota` de Jellyfin (250 %) y Nextcloud (150 %) se
+  aplicarán en la fase de optimización; no hacen falta para la térmica según la
+  prueba de carga.
 
 ```
 atlas-hub (Debian 13 · 8 GB · SSD 128 GB · WiFi)
@@ -80,7 +95,7 @@ atlas-hub (Debian 13 · 8 GB · SSD 128 GB · WiFi)
 │   └─ jellyfin   (Quadlet) → media direct play (8096)
 ├─ atlas-health.timer    → watchdog del relay (cada 60 s)
 ├─ atlas-backup.timer    → backup semanal a microSD (§9)
-├─ mbpfan + atlas-cpu-power → protección térmica (§2)
+├─ mbpfan + atlas-cpu-power + atlas-thermal → protección térmica (§2)
 └─ ufw (activo)
 
 MacBook / iPhone / iPad
@@ -472,11 +487,14 @@ curl http://atlas-hub.local:8765/v1/health   # NO vale 127.0.0.1
   watchdog del relay; backup semanal a dos unidades rotativas (SD + USB) con
   avisos en Apple Calendar y Nextcloud; contraseñas unificadas en el hub y
   **contraseña de aplicación** para el CalDAV del relay; 76 eventos migrados de
-  iCloud a Nextcloud; protección térmica con mbpfan y límites de CPU.
+  iCloud a Nextcloud; protección térmica con mbpfan y límites de CPU; vigilancia
+  térmica con `atlas-thermal` (histórico, avisos Telegram, parada y apagado
+  ordenado), endpoints `/v1/thermal` y `/v1/hub`, comando `/hub` y tarjeta con
+  editor de curva en Hub Panel.
 - **Pendientes declarados:** prueba real desde el iPhone fuera de casa
   (Tailscale); revisión de `tailscaled` en cada mantenimiento (aplazada por
-  ahora); calibración de la curva térmica con una prueba de carga y la capa de
-  avisos/umbrales (fase 2: `atlas-thermal`, comando `/hub` y tarjeta en Hub Panel).
+  ahora); `CPUQuota` de Jellyfin/Nextcloud en la fase de optimización y soak
+  térmico largo opcional.
 - **Mejoras futuras:** HTTPS con certificado de Tailscale (`tailscale cert`)
   para servicios y, con él, ventana propia de Cockpit en Hub Panel; media en
   disco externo cuando la librería crezca.

@@ -107,6 +107,49 @@ timeout; un fallo de fuente degrada a `null`/vacío sin matar el endpoint). La
 IP LAN del ejemplo es ilustrativa (puede cambiar): en URLs y clientes se usa
 siempre el nombre, `atlas-hub.local`.
 
+### `GET /v1/thermal`
+
+Estado térmico actual de atlas-hub (solo lectura, lee sysfs directamente):
+
+```json
+{"generated_at": "…",
+ "cpu": {"package_c": 47.0, "max_c": 48.0,
+         "cores": [{"label": "Package id 0", "celsius": 47.0}, …]},
+ "pch": {"label": "pch_wildcat_point", "celsius": 44.5},
+ "battery": {"celsius": 29.1, "cap_pct": 44, "status": "Full",
+             "cycles": 722, "health_pct": 89.0},
+ "fan": {"rpm": 1293, "manual": 1, "min_rpm": 1299, "max_rpm": 6199},
+ "curve": {"min_fan1_speed": 1300, "max_fan1_speed": 6200,
+           "low_temp": 45, "high_temp": 50, "max_temp": 80,
+           "polling_interval": 2},
+ "cpu_limits": {"no_turbo": 1, "max_perf_pct": 90,
+                "governor": "schedutil", "cur_freq_khz": 2700000},
+ "resources": {"load": [0.1, 0.2, 0.3], "mem_used_pct": 37,
+               "disk_free_b": 98000000000, "uptime_s": 360000},
+ "alerts": {"level": "ok", "updated_at": "…", "services_stopped": false,
+            "fan_fault": false, "package_c": 47.0, …}}
+```
+
+Cualquier fuente ausente degrada a `null`; el endpoint no falla.
+
+### `GET /v1/thermal/history?hours=N`
+
+Series escritas por `atlas-thermal` (1 muestra/30 s, 7 días):
+
+```json
+{"hours": 24, "points": [{"ts": 1795985022, "pkg": 47.0, "pch": 42.5,
+                          "bat": 28.9, "rpm": 1299}]}
+```
+
+`hours` 1..168 (defecto 24); los puntos se deciman a ~720 sin perder el
+último. Sin histórico → `points: []`.
+
+### `GET /v1/hub`
+
+Resumen para el panel: `{"ok": true, "thermal": {…}, "system": {…}}` (los dos
+snapshots anteriores). Los sondeos de `/v1/system` pueden tardar hasta ~2 s por
+servicio.
+
 ### `POST /v1/system/asks`
 
 Pide una **acción** y devuelve su op-id (doble confirmación del panel). Body:
@@ -165,6 +208,7 @@ y la ayuda.
 | `/clear` | `/limpiar` | Reinicia la conversación (sesión nueva y vacía). |
 | `/help` | `/ayuda` | Lista de comandos y flujo de permisos. |
 | `/log` | `/registro` | Últimas 5 interacciones y consumo de tokens. |
+| `/hub` | `/estado` | Temperaturas, ventilador, curva, carga, batería, servicios y alertas del hub. |
 | `/cancel` | `/cancela` | Cancela la petición en curso («Cancelada la petición en curso.» o «No hay nada en curso.»). |
 
 `/log` ordena las interacciones de la más reciente a la más antigua. Por cada
@@ -281,6 +325,8 @@ Hefesto ni delegarle tareas.
   en atlas-hub hasta instalar reglas polkit para `atlas`), `PANEL_DIST_DIR`
   (build del panel `apps/panel/dist`)
 - `CALDAV_USERNAME` (tu Apple ID), `CALDAV_APP_PASSWORD` (contraseña de app)
+- `ATLAS_THERMAL_DIR` (histórico y estado térmico; defecto
+  `/var/lib/atlas-thermal`)
 - `RELAY_TIMEZONE` (defecto `Europe/Madrid`; la hora del contexto sale de aquí,
   nunca de APIs del Mac, para poder correr el servidor donde sea)
 
