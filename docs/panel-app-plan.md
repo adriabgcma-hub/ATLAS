@@ -400,10 +400,11 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
 
 ### F6: temperatura y curva (2026-11-29)
 
-- Tarjeta «Temperatura» (web y app): CPU/PCH/batería, RPM y modo del
-  ventilador, curva, salud de batería, alertas y una sparkline de 24 h desde
-  `/v1/thermal/history`; las unidades `mbpfan` y `atlas-thermal` aparecen en
-  Servicios.
+- Tarjeta «Temperatura» (web y app): resumen compacto (CPU y RPM) que se
+  despliega al pasar el ratón o al hacer clic (el clic lo fija). Dentro:
+  CPU/PCH/batería, RPM y modo del ventilador, curva, salud de batería, alertas
+  y una sparkline de 24 h desde `/v1/thermal/history`; las unidades `mbpfan` y
+  `atlas-thermal` aparecen en Servicios.
 - Editor de curva (solo app macOS, doble confirmación): cinco valores
   validados en React, otra vez en Rust (`set_fan_curve`) y otra en el helper
   (`atlas-set-curve`). Tras aplicar se refresca `/v1/thermal`.
