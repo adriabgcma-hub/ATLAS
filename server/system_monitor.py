@@ -44,7 +44,8 @@ COMPOSE_TARGETS = ("app", "db")
 HELPER = "/usr/local/lib/atlas/panel-docker.sh"
 
 DEFAULT_SYSTEM_UNITS = ("ssh.service,avahi-daemon.service,ufw.service,"
-                        "atlas-relay.service")
+                        "atlas-relay.service,mbpfan.service,"
+                        "atlas-thermal.service")
 # Lista blanca de acciones VACÍA en atlas-hub: sin reglas polkit para el
 # usuario `atlas`, ninguna acción `systemctl` del relay puede prosperar.
 # Se rellena por entorno (PANEL_ACTION_UNITS) a medida que se integren

@@ -64,6 +64,7 @@ from typing import NoReturn
 import atlas_caldav
 import hefesto
 import system_monitor
+import thermal
 
 MAX_CONTENT_LEN = 4000
 MAX_BODY_BYTES = 64 * 1024
@@ -132,6 +133,7 @@ COMMAND_ALIASES = {
     "/help": "help", "/ayuda": "help",
     "/log": "log", "/registro": "log",
     "/cancel": "cancel", "/cancela": "cancel",
+    "/hub": "hub", "/estado": "hub",
 }
 LOG_INTERACTIONS = 5
 # Tope del log de ejecución: al llegar a 300 líneas se descartan las más viejas.
@@ -774,6 +776,8 @@ class Brain:
         # Panel: identidad del bot (getMe) y peticiones en vuelo (cola+activo).
         self.bot_info: dict | None = None
         self.inflight: set[str] = set()
+        # Observador del host (lo inyecta main tras crearlo).
+        self.sysmon: system_monitor.SystemMonitor | None = None
         # Uso y resultado por petición: alimenta /log (se poda, no se persiste).
         self.usage_by_request: dict[str, dict] = {}
         self.result_by_request: dict[str, str] = {}
@@ -1027,6 +1031,7 @@ class Brain:
             "/clear  (/limpiar)  · reinicia la conversación.",
             "/help   (/ayuda)    · esta ayuda.",
             "/log    (/registro) · últimas 5 interacciones y consumo de tokens.",
+            "/hub    (/estado)   · temperaturas, ventilador y estado del hub.",
             "/cancel (/cancela)  · cancela la petición en curso.",
             "Los comandos responden al instante y no consumen tokens.",
             "",
@@ -1083,6 +1088,12 @@ class Brain:
         lines.append(f"Cola: {self.jobs.qsize()} · En vuelo: {len(self.inflight)}")
         return "\n".join(lines)
 
+    def _hub_text(self) -> str:
+        snap = thermal.snapshot()
+        system = self.sysmon.snapshot() if self.sysmon is not None else {}
+        now = datetime.now(zoneinfo.ZoneInfo(self.cfg["timezone"]))
+        return thermal.hub_summary(snap, system, now.strftime("%d/%m %H:%M"))
+
     def _local_reply(self, text: str, source: str, chat_id: int | None = None) -> dict:
         """Respuesta directa sin Groq (comandos). Ahorra cuota y es exacta."""
         command_text = text.strip()
@@ -1090,6 +1101,8 @@ class Brain:
         dlog(self, "LOCAL_REPLY", f"command={command_text} source={source}")
         # cancel_all() toma el lock por su cuenta: se ejecuta antes de este.
         cancelled = self.cancel_all() if command == "cancel" else None
+        # /hub sondea servicios (hasta 2 s cada uno): fuera del lock.
+        hub_text = self._hub_text() if command == "hub" else None
         with self.lock:
             if command == "clear":
                 # Sesión nueva y vacía: contexto realmente limpio.
@@ -1105,6 +1118,8 @@ class Brain:
                            if cancelled else "No hay nada en curso.")
             elif command == "log":
                 content = self._log_text()
+            elif command == "hub":
+                content = hub_text
             else:  # /help y comandos desconocidos
                 unknown = None if command == "help" else command_text
                 content = self._help_text(unknown)
@@ -2580,6 +2595,25 @@ def make_handler(brain: Brain, networks, status: dict,
             if parsed.path == "/v1/system":
                 self._json(200, sysmon.snapshot())
                 return
+            if parsed.path == "/v1/thermal":
+                self._json(200, thermal.snapshot())
+                return
+            if parsed.path == "/v1/thermal/history":
+                query = urllib.parse.parse_qs(parsed.query)
+                try:
+                    hours = int(query.get("hours", ["24"])[0])
+                    if not 1 <= hours <= thermal.MAX_HISTORY_HOURS:
+                        raise ValueError
+                except ValueError:
+                    self._json(400, {"ok": False, "error": "bad_hours"})
+                    return
+                self._json(200, {"hours": hours,
+                                 "points": thermal.history(hours)})
+                return
+            if parsed.path == "/v1/hub":
+                self._json(200, {"ok": True, "thermal": thermal.snapshot(),
+                                 "system": sysmon.snapshot()})
+                return
             if parsed.path == "/v1/session":
                 self._json(200, {"session": brain.get_snapshot(),
                                  "cursor": brain.current_seq()})
@@ -2923,6 +2957,7 @@ def main() -> int:
 
     sysmon = system_monitor.SystemMonitor(
         log_panel=lambda _kind, message: dlog(brain, "PANEL", message))
+    brain.sysmon = sysmon
 
     handler = make_handler(brain, networks, status, sysmon)
     servers = [ThreadingHTTPServer((h, cfg["port"]), handler) for h in hosts]
