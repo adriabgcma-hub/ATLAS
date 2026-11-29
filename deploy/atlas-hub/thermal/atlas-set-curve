@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Aplica una curva de ventilador validada desde Hub Panel.
+
+Entrada: JSON por stdin con exactamente estas claves enteras:
+  {"min_rpm":1300,"max_rpm":6200,"low_temp":45,"high_temp":50,"max_temp":80}
+
+Se ejecuta como root a través de un comando forzado en authorized_keys
+(`sudo /usr/local/sbin/atlas-set-curve`) y una regla sudoers acotada. No
+acepta argumentos de shell: cualquier texto se lee como JSON y se valida.
+Reescribe /etc/mbpfan.conf de forma atómica, reinicia mbpfan y comprueba que
+el ventilador quedó en modo manual.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import syslog
+import time
+
+CONF = "/etc/mbpfan.conf"
+BACKUP = "/etc/mbpfan.conf.bak"
+LOCK = "/run/atlas-set-curve.lock"
+FIELDS = ("min_rpm", "max_rpm", "low_temp", "high_temp", "max_temp")
+
+HEADER = """# Curva de ventilador de atlas-hub — generada por atlas-set-curve (panel).
+# Semántica mbpfan 2.4: sube por encima de high_temp hasta max_temp;
+# low_temp es el suelo de histéresis. Fuente: deploy/atlas-hub/thermal/.
+[general]
+"""
+
+
+def fail(message: str) -> None:
+    print(json.dumps({"ok": False, "error": message}), flush=True)
+    syslog.syslog(syslog.LOG_WARNING, f"atlas-set-curve rechazado: {message}")
+    sys.exit(1)
+
+
+def validate(data: dict) -> dict:
+    if set(data) != set(FIELDS):
+        fail("campos_incorrectos")
+    values = {}
+    for key in FIELDS:
+        value = data[key]
+        if isinstance(value, bool) or not isinstance(value, int):
+            fail(f"valor_no_entero:{key}")
+        values[key] = value
+    if not 1300 <= values["min_rpm"] <= 3000:
+        fail("min_rpm_fuera_de_rango")
+    if not 3000 <= values["max_rpm"] <= 6200:
+        fail("max_rpm_fuera_de_rango")
+    if values["min_rpm"] >= values["max_rpm"]:
+        fail("rpm_desordenados")
+    if not 45 <= values["low_temp"] <= 70:
+        fail("low_temp_fuera_de_rango")
+    if not 46 <= values["high_temp"] <= 80:
+        fail("high_temp_fuera_de_rango")
+    if not 47 <= values["max_temp"] <= 85:
+        fail("max_temp_fuera_de_rango")
+    if not (values["low_temp"] < values["high_temp"] < values["max_temp"]):
+        fail("temperaturas_desordenadas")
+    return values
+
+
+def write_conf(values: dict) -> None:
+    body = (
+        f"min_fan1_speed = {values['min_rpm']}\n"
+        f"max_fan1_speed = {values['max_rpm']}\n"
+        f"low_temp = {values['low_temp']}\n"
+        f"high_temp = {values['high_temp']}\n"
+        f"max_temp = {values['max_temp']}\n"
+        "polling_interval = 2\n"
+    )
+    if os.path.exists(CONF):
+        try:
+            with open(CONF, "rb") as src, open(BACKUP, "wb") as dst:
+                dst.write(src.read())
+        except OSError as exc:
+            fail(f"backup:{type(exc).__name__}")
+    tmp = CONF + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(HEADER + body)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, CONF)
+
+
+def main() -> None:
+    if os.geteuid() != 0:
+        fail("root_requerido")
+    lock = open(LOCK, "w", encoding="utf-8")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fail("en_curso")
+
+    raw = sys.stdin.buffer.read(4096)
+    try:
+        data = json.loads(raw or b"{}")
+    except ValueError:
+        fail("json_invalido")
+    if not isinstance(data, dict):
+        fail("json_invalido")
+    values = validate(data)
+
+    write_conf(values)
+    try:
+        proc = subprocess.run(["systemctl", "restart", "mbpfan.service"],
+                              capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        fail(f"systemctl:{type(exc).__name__}")
+    if proc.returncode != 0:
+        fail(f"mbpfan_restart:{proc.returncode}")
+
+    time.sleep(3)
+    manual = int(open("/sys/devices/platform/applesmc.768/fan1_manual",
+                      encoding="utf-8").read().strip() or 0)
+    rpm = int(open("/sys/devices/platform/applesmc.768/fan1_input",
+                   encoding="utf-8").read().strip() or 0)
+    syslog.syslog(syslog.LOG_INFO,
+                  f"atlas-set-curve aplicado: {values} rpm={rpm} manual={manual}")
+    print(json.dumps({"ok": manual == 1, "curve": values, "fan_rpm": rpm,
+                      "fan_manual": manual,
+                      "error": None if manual == 1 else "mbpfan_sin_control"}),
+          flush=True)
+    sys.exit(0 if manual == 1 else 1)
+
+
+if __name__ == "__main__":
+    main()

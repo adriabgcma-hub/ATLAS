@@ -1,0 +1,10 @@
+# Sudoers mínimo para aplicar la curva del ventilador desde Hub Panel.
+#
+# Instalar en /etc/sudoers.d/atlas-panel-curve (owner root:root, modo 0440)
+# después de validarlo con `visudo -cf`.
+#
+# El único comando permitido es el helper, que lee la curva por stdin como
+# JSON, valida rangos y reinicia mbpfan. La clave SSH del panel usa ese mismo
+# comando como comando forzado: no hay shell ni argumentos.
+
+adria_admin ALL=(root) NOPASSWD: /usr/local/sbin/atlas-set-curve

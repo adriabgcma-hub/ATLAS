@@ -32,7 +32,15 @@ install -m 755 "$HERE/atlas-cpu-power" /usr/local/sbin/atlas-cpu-power
 install -m 644 "$HERE/atlas-cpu-power.service" /etc/systemd/system/atlas-cpu-power.service
 install -m 755 "$HERE/atlas-thermal" /usr/local/sbin/atlas-thermal
 install -m 644 "$HERE/atlas-thermal.service" /etc/systemd/system/atlas-thermal.service
+install -m 755 "$HERE/atlas-set-curve" /usr/local/sbin/atlas-set-curve
 install -m 755 "$HERE/thermal-report.sh" /usr/local/bin/atlas-thermal-report
+
+REPO_ROOT="$(cd "$HERE/../../.." && pwd)"
+SUDOERS_SRC="$REPO_ROOT/deploy/server/atlas-panel-curve.sudoers"
+if [ -f "$SUDOERS_SRC" ]; then
+  install -m 440 -o root -g root "$SUDOERS_SRC" /etc/sudoers.d/atlas-panel-curve
+  visudo -cf /etc/sudoers.d/atlas-panel-curve
+fi
 
 systemctl daemon-reload
 systemctl enable atlas-cpu-power.service
