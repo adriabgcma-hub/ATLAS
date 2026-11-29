@@ -258,9 +258,9 @@ function Sparkline({ points }: { points: ThermalPoint[] }) {
   )
 }
 
-/** Temperatura del hub: resumen compacto que se despliega al pasar el ratón o
- *  al hacer clic (el clic fija el panel abierto). */
-export function ThermalCard({ thermal, history, onEdit }: {
+/** KPI de temperatura: compacto en la fila de KPIs; el detalle se abre al
+ *  pasar el ratón o al hacer clic (el clic lo fija). */
+export function ThermalKpi({ thermal, history, onEdit }: {
   thermal: ThermalSnapshot | null
   history: ThermalPoint[]
   onEdit: () => void
@@ -269,61 +269,65 @@ export function ThermalCard({ thermal, history, onEdit }: {
   const [pinned, setPinned] = useState(false)
   const open = hovered || pinned
   const level = thermal?.alerts?.level ?? 'sin datos'
+  const pkg = thermal?.cpu.package_c ?? null
   const fan = thermal?.fan
   const curve = thermal?.curve ?? {}
   const bat = thermal?.battery
   return (
-    <section className={`card thermal${open ? ' open' : ''}`}
-             onMouseEnter={() => setHovered(true)}
-             onMouseLeave={() => setHovered(false)}>
-      <h2>
-        <button type="button" className="thermal-toggle" aria-expanded={open}
-                onClick={() => setPinned(value => !value)}>
-          Temperatura
-          <span className="badge">{level}</span>
-          <span className="chev" aria-hidden="true">{open ? '▾' : '▸'}</span>
-        </button>
-      </h2>
-      <div className="thermal-summary">
-        <span className={`dot ${level === 'ok' ? 'ok' : level === 'sin datos' ? 'dim' : 'warn'}`}></span>
-        CPU {celsius(thermal?.cpu.package_c)} °C · {fan?.rpm ?? '—'} RPM
+    <div className={`kpi thermal-kpi${open ? ' open' : ''}`}
+         role="button" tabIndex={0} aria-expanded={open}
+         onMouseEnter={() => setHovered(true)}
+         onMouseLeave={() => setHovered(false)}
+         onClick={() => setPinned(value => !value)}
+         onKeyDown={event => {
+           if (event.key === 'Enter' || event.key === ' ') {
+             event.preventDefault()
+             setPinned(value => !value)
+           }
+         }}>
+      <div className="kpi-k">Temperatura</div>
+      <div className="kpi-v">
+        {pkg == null ? '—' : pkg.toFixed(0)}<small>°C</small>
       </div>
+      <div className="kpi-sub">{fan?.rpm ?? '—'} RPM · {level}</div>
       {open && (
-        <div className="thermal-detail">
-          <div className="metrics">
-            <div className="metric"><div className="k">CPU</div>
-              <div className="v">{celsius(thermal?.cpu.package_c)} °C</div></div>
-            <div className="metric"><div className="k">PCH</div>
-              <div className="v">{celsius(thermal?.pch?.celsius)} °C</div></div>
-            <div className="metric"><div className="k">Batería</div>
-              <div className="v">{celsius(bat?.celsius)} °C</div></div>
-            <div className="metric"><div className="k">Ventilador</div>
-              <div className="v">{fan?.rpm ?? '—'} <small>RPM</small></div></div>
-          </div>
-          <Sparkline points={history} />
-          <div className="sub">
-            Curva {curve.min_fan1_speed ?? '—'}–{curve.max_fan1_speed ?? '—'} RPM ·
-            {' '}{curve.low_temp ?? '—'}/{curve.high_temp ?? '—'}/{curve.max_temp ?? '—'} °C ·
-            {' '}{fan?.manual === 1 ? 'manual' : 'automático'}
-          </div>
-          {bat?.health_pct != null && (
-            <div className="sub">
-              Batería {bat.cap_pct ?? '—'} % · {bat.cycles ?? '—'} ciclos · salud {bat.health_pct} %
+        <div className="kpi-detail-wrap">
+          <div className="thermal-detail">
+            <div className="metrics">
+              <div className="metric"><div className="k">CPU</div>
+                <div className="v">{celsius(pkg)} °C</div></div>
+              <div className="metric"><div className="k">PCH</div>
+                <div className="v">{celsius(thermal?.pch?.celsius)} °C</div></div>
+              <div className="metric"><div className="k">Batería</div>
+                <div className="v">{celsius(bat?.celsius)} °C</div></div>
+              <div className="metric"><div className="k">Ventilador</div>
+                <div className="v">{fan?.rpm ?? '—'} <small>RPM</small></div></div>
             </div>
-          )}
-          {thermal?.alerts?.services_stopped && (
-            <div className="sub">Servicios detenidos por temperatura.</div>
-          )}
-          {IN_TAURI ? (
-            <button className="btn" onClick={event => { event.stopPropagation(); onEdit() }}>
-              Ajustar curva
-            </button>
-          ) : (
-            <div className="sub">Editor de curva: solo en la app.</div>
-          )}
+            <Sparkline points={history} />
+            <div className="sub">
+              Curva {curve.min_fan1_speed ?? '—'}–{curve.max_fan1_speed ?? '—'} RPM ·
+              {' '}{curve.low_temp ?? '—'}/{curve.high_temp ?? '—'}/{curve.max_temp ?? '—'} °C ·
+              {' '}{fan?.manual === 1 ? 'manual' : 'automático'}
+            </div>
+            {bat?.health_pct != null && (
+              <div className="sub">
+                Batería {bat.cap_pct ?? '—'} % · {bat.cycles ?? '—'} ciclos · salud {bat.health_pct} %
+              </div>
+            )}
+            {thermal?.alerts?.services_stopped && (
+              <div className="sub">Servicios detenidos por temperatura.</div>
+            )}
+            {IN_TAURI ? (
+              <button className="btn" onClick={event => { event.stopPropagation(); onEdit() }}>
+                Ajustar curva
+              </button>
+            ) : (
+              <div className="sub">Editor de curva: solo en la app.</div>
+            )}
+          </div>
         </div>
       )}
-    </section>
+    </div>
   )
 }
 

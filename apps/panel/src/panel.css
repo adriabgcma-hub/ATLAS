@@ -132,7 +132,7 @@ body::before {
 /* ------- KPIs de la portada ------- */
 .kpis {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 14px;
   padding: 18px 24px 0;
   max-width: 1500px;
@@ -502,47 +502,32 @@ body::before {
   box-shadow: 0 0 0 2px rgba(63, 216, 255, 0.12);
 }
 
-/* Temperatura compacta con detalle desplegable (hover o clic). */
-.thermal { position: relative; }
-.thermal h2 { margin-bottom: 8px; }
-.thermal-toggle {
-  all: unset;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  font: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  color: inherit;
+/* KPI de temperatura con detalle desplegable (hover o clic). */
+.thermal-kpi {
+  position: relative;
   cursor: pointer;
+  user-select: none;
 }
-.thermal-toggle .badge { margin-left: auto; }
-.thermal-toggle .chev {
-  font-size: 9px;
-  letter-spacing: 0;
-  color: var(--muted);
-}
-.thermal-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-family: var(--mono);
-  font-size: 12px;
-  color: rgba(216, 246, 255, 0.9);
+.thermal-kpi:hover,
+.thermal-kpi.open { border-color: rgba(63, 164, 255, 0.42); }
+.kpi-detail-wrap {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  width: 340px;
+  padding-top: 8px;
 }
 .thermal-detail {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + 6px);
-  z-index: 30;
   padding: 12px 14px;
   border: 1px solid rgba(63, 164, 255, 0.3);
   border-radius: 12px;
-  background: rgba(4, 12, 18, 0.97);
+  background: rgba(4, 12, 18, 0.98);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
 }
 .thermal-detail .metrics { margin: 0; }
+.thermal-detail .spark { height: 34px; margin: 6px 0 2px; }
+.thermal-detail .btn { margin-top: 8px; }

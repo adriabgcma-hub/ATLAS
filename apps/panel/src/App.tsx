@@ -9,7 +9,7 @@ import {
 } from './api'
 import {
   Card, ConfirmCard, CurveEditor, HefestoCard, LogsCard, PeticionesCard,
-  PortsCard, RelayCard, RestartCard, ServicesCard, ThermalCard, UnitsCard,
+  PortsCard, RelayCard, RestartCard, ServicesCard, ThermalKpi, UnitsCard,
 } from './components/Cards'
 
 interface Pending { op: string; kind: string; summary: string }
@@ -186,8 +186,6 @@ export default function App() {
             Mac viven en los KPIs: no se duplican en una tarjeta. */}
         <RelayCard health={health} stats={stats} relayUnit={relayUnit} />
         <HefestoCard status={hefesto} busy={suspending} onSuspend={doSuspend} />
-        <ThermalCard thermal={thermal} history={thermalHistory?.points ?? []}
-                     onEdit={() => setCurveOpen(true)} />
         <UnitsCard snap={snap} onAct={(unit, verb) => ask('service', { unit, verb })} />
         <ServicesCard snap={snap} />
         <PortsCard snap={snap} />
@@ -197,7 +195,7 @@ export default function App() {
       </>
     )
   }, [snap, sysErr, health, stats, session, logs, hefesto, ask, suspending,
-      doSuspend, thermal, thermalHistory])
+      doSuspend])
 
   const units = snap?.units ?? []
   const res = snap?.resources
@@ -248,11 +246,13 @@ export default function App() {
                sub={`cola ${health?.queue ?? 0} · ${health?.events ?? 0} eventos`} />
           <Kpi label="Memoria" value={res?.mem_used_pct ?? '—'} unit="%"
                bar={res?.mem_used_pct ?? 0} sub={`carga ${res?.load_1 ?? '—'}`} />
+          <ThermalKpi thermal={thermal} history={thermalHistory?.points ?? []}
+                      onEdit={() => setCurveOpen(true)} />
           <Kpi label="Disco" value={diskPct ?? '—'} unit="%"
                bar={diskPct ?? 0}
                sub={res?.disk_root ? `${gb(res.disk_root.free)} libres` : 'sin datos'} />
           <Kpi label="Uptime" value={res?.uptime_s != null ? fmtDuration(res.uptime_s) : '—'}
-               sub={res?.temp_c != null ? `${res.temp_c.toFixed(0)} °C` : 'servidor'} />
+               sub="servidor" />
           <Kpi label="Energía" value={res?.battery ? `${res.battery.cap_pct}%` : (res?.ac_connected ? 'AC' : '—')}
                sub={res?.battery ? `${res.battery.status} · ${res?.ac_connected ? 'AC' : 'batería'}` : 'sin batería'} />
         </section>
