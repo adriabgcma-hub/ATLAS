@@ -78,7 +78,8 @@ idempotente `install-thermal.sh`):
 - **Verificación (2026-11-26/29):** servicios activos; ventilador a ~1300 RPM en
   manual con el paquete a 47 °C; `no_turbo=1` y `max_perf_pct=90`. Prueba de
   carga real (4 hilos, 90 s): meseta de **64 °C** (PCH 56 °C) y ventilador
-  subiendo a ~2350 RPM; helper probado con curva válida e inválida (rechazada).
+  subiendo a ~2350 RPM; helper probado con curva válida e inválida (rechazada);
+  aviso de prueba por Telegram **entregado** (2026-11-30).
 - **CPUQuota:** Jellyfin 250 % y Nextcloud 150 % en sus quadlets (fase de
   optimización, 2026-11-30); no hacían falta para la térmica según la prueba
   de carga.

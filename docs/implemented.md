@@ -521,7 +521,7 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 
 - **Commit:** `37ccca5`, `4eb34da`
 - **Fecha:** `2026-11-30`
-- **Descripción:** cierre del pendiente de optimización. Jellyfin `CPUQuota=250%` y Nextcloud `150%` en sus quadlets (sección `[Service]`, que Quadlet pasa a systemd); `setup-services.sh` reinicia Nextcloud y Jellyfin porque `start` no recrea una unidad ya activa. El log de instalación pasa a `600` porque el resumen imprime las credenciales de la BD. **Verificación:** `cpu.max` 250000/100000 y 150000/100000, contenedores recreados (Nextcloud 302, Jellyfin 200) y MariaDB sin reiniciar; prueba manual de envío del aviso térmico ejecutada por el usuario con un script puntual sobre `atlas-thermal` (sin tocar umbrales).
+- **Descripción:** cierre del pendiente de optimización. Jellyfin `CPUQuota=250%` y Nextcloud `150%` en sus quadlets (sección `[Service]`, que Quadlet pasa a systemd); `setup-services.sh` reinicia Nextcloud y Jellyfin porque `start` no recrea una unidad ya activa. El log de instalación pasa a `600` porque el resumen imprime las credenciales de la BD. **Verificación:** `cpu.max` 250000/100000 y 150000/100000, contenedores recreados (Nextcloud 302, Jellyfin 200) y MariaDB sin reiniciar; prueba manual del aviso térmico con un script puntual sobre `atlas-thermal` (sin tocar umbrales), con entrega **confirmada** en Telegram.
 - **Documentación relacionada:** `docs/atlas-hub.md` §3, §5 y §12.
 
 ## Plantilla para futuras implementaciones
