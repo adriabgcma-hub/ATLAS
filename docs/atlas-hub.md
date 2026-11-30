@@ -196,7 +196,12 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
   re-ejecutar `sudo bash /opt/atlas/repo/deploy/atlas-hub/setup-services.sh`
   (reinicia Nextcloud y Jellyfin para que los límites nuevos se apliquen).
 - **Límites de CPU:** Jellyfin `CPUQuota=250%` y Nextcloud `150%` (sección
-  `[Service]` del quadlet; Quadlet la pasa tal cual a systemd).
+  `[Service]` del quadlet; Quadlet la pasa tal cual a systemd). Verificado el
+  2026-11-30: `cpu.max` de Jellyfin `250000 100000` y de Nextcloud
+  `150000 100000`, contenedores recreados (Nextcloud 302, Jellyfin 200) y
+  MariaDB sin reiniciar.
+- **Log de instalación:** `/tmp/atlas-setup.log` queda con permisos `600`
+  (solo root) porque el resumen imprime las credenciales de la BD.
 - **Arranque automático:** los quadlets llevan
   `[Install] WantedBy=default.target` y el usuario `services` tiene `linger`.
   `systemctl --user enable` **falla a propósito** («transient or generated»,
