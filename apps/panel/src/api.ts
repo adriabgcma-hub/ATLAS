@@ -259,19 +259,37 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, active = true) {
   useEffect(() => {
     if (!active) return
     let alive = true
+    let ticking = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const tick = async () => {
+      if (ticking) return
+      ticking = true
       try {
         const value = await fnRef.current()
         if (alive) { setData(value); setError(null) }
       } catch (exc) {
         if (alive) setError(String((exc as Error).message ?? exc))
       } finally {
+        ticking = false
         if (alive) timer = setTimeout(tick, ms)
       }
     }
+    // Con la ventana oculta el webview suspende los temporizadores y se queda
+    // el último fotograma (p. ej. una tarjeta de error tras un microcorte).
+    const refreshNow = () => {
+      if (!alive || ticking || document.visibilityState !== 'visible') return
+      if (timer) clearTimeout(timer)
+      tick()
+    }
+    document.addEventListener('visibilitychange', refreshNow)
+    window.addEventListener('focus', refreshNow)
     tick()
-    return () => { alive = false; if (timer) clearTimeout(timer) }
+    return () => {
+      alive = false
+      if (timer) clearTimeout(timer)
+      document.removeEventListener('visibilitychange', refreshNow)
+      window.removeEventListener('focus', refreshNow)
+    }
   }, [ms, active])
   return { data, error }
 }

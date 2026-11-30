@@ -98,6 +98,10 @@ fn client() -> Result<&'static reqwest::Client, String> {
     }
     let built = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
+        // mDNS anuncia atlas-hub.local primero como IPv6 link-local, que no
+        // responde (el relay solo escucha IPv4). Sin acotar cada intento, la
+        // IPv6 agota el timeout total y la petición nunca cae a IPv4.
+        .connect_timeout(Duration::from_secs(2))
         .build()
         .map_err(|err| format!("cliente HTTP: {err}"))?;
     let _ = CLIENT.set(built);

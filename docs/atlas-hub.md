@@ -236,7 +236,9 @@ quiere ventana propia, la vía es un certificado de Tailscale (§12).
   solicitante si está en la lista).
 - **Servicio:** systemd **de sistema** `atlas-relay.service` (fuente
   `deploy/server/atlas-relay.service`), `User=atlas`,
-  `WorkingDirectory=/opt/atlas/repo`, `Restart=on-failure`, arranca con
+  `WorkingDirectory=/opt/atlas/repo`, `Restart=always` con `RestartSec=5`
+  (también tras una salida limpia), `TimeoutStopSec=15`, límite de arranques
+  5/60 s y guardarraíles `TasksMax=64` / `MemoryMax=512M`; arranca con
   `multi-user.target`; endurecido con `ProtectSystem=strict`,
   `ProtectHome=true`, `PrivateTmp=true`, `ReadWritePaths=/opt/atlas/repo/temp`.
 - **Estado en disco** (`temp/atlas-relay/`, git-ignored): `sessions.json`
@@ -245,9 +247,9 @@ quiere ventana propia, la vía es un certificado de Tailscale (§12).
   probar».
 - **Arranque:** lee `/opt/atlas/repo/.env` (dueño `atlas`, 600, NUNCA en Git).
   Si no halla la IP LAN reintenta la autodetección hasta 60 s; si sigue en
-  loopback, sale con exit 2 para que `Restart=on-failure` reintente (nunca se
-  queda escuchando en `127.0.0.1`). Al reiniciar, las sesiones no terminales
-  vuelven a `idle`; el `seq` sobrevive en disco.
+  loopback, sale con exit 2 para que systemd lo relance (nunca se queda
+  escuchando en `127.0.0.1`). Al reiniciar, las sesiones no terminales vuelven
+  a `idle`; el `seq` sobrevive en disco.
 
 **Ciclo de una petición:**
 

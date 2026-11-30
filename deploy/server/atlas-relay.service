@@ -19,6 +19,10 @@ Description=ATLAS relay (cerebro HTTP + Telegram, solo stdlib)
 Documentation=file:/opt/atlas/repo/docs/atlas-hub.md
 After=network-online.target
 Wants=network-online.target
+# Si entra en bucle de caídas, deja de reintentar en vez de martillear; el
+# watchdog (atlas-health.timer) sigue vigilando y reintenta más tarde.
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 User=atlas
@@ -26,7 +30,13 @@ WorkingDirectory=/opt/atlas/repo
 # La unidad antigua de usuario no está versionada en el repo, así que se usa
 # la línea de arranque pactada. Si en el servidor antiguo era otra, copiarla.
 ExecStart=/usr/bin/python3 /opt/atlas/repo/server/atlas_relay.py
-Restart=on-failure
+# always: también tras una salida limpia (código 0), no solo por fallo.
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+# Guardarraíles: hoy ocupa ~30 MB y 13 hilos; esto corta una fuga desbocada.
+TasksMax=64
+MemoryMax=512M
 
 # Endurecimiento (todo el FS en solo-lectura salvo el estado del relay).
 # NoNewPrivileges=false # Permitimos ganar privilegios para ejecutar ufw status via sudo

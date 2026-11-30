@@ -306,8 +306,8 @@ export function ThermalKpi({ thermal, history, onEdit }: {
             <Sparkline points={history} />
             <div className="sub">
               Curva {curve.min_fan1_speed ?? '—'}–{curve.max_fan1_speed ?? '—'} RPM ·
-              {' '}{curve.low_temp ?? '—'}/{curve.high_temp ?? '—'}/{curve.max_temp ?? '—'} °C ·
-              {' '}{fan?.manual === 1 ? 'manual' : 'automático'}
+              {' '}rampa {curve.low_temp ?? '—'}→{curve.high_temp ?? '—'}→{curve.max_temp ?? '—'} °C ·
+              {' '}{fan?.manual === 1 ? 'control mbpfan' : 'control SMC'}
             </div>
             {bat?.health_pct != null && (
               <div className="sub">
@@ -322,7 +322,7 @@ export function ThermalKpi({ thermal, history, onEdit }: {
                 Ajustar curva
               </button>
             ) : (
-              <div className="sub">Editor de curva: solo en la app.</div>
+              <div className="sub">Ajuste de curva solo en la app de Mac.</div>
             )}
           </div>
         </div>

@@ -531,3 +531,12 @@ body::before {
 .thermal-detail .metrics { margin: 0; }
 .thermal-detail .spark { height: 34px; margin: 6px 0 2px; }
 .thermal-detail .btn { margin-top: 8px; }
+/* El detalle no está dentro de .row: sin esto hereda 16 px del body. */
+.thermal-detail .metric .v { font-family: var(--mono); font-size: 15px; }
+.thermal-detail .sub {
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  line-height: 1.5;
+  color: rgba(122, 180, 222, 0.62);
+}

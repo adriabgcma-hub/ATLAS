@@ -125,10 +125,15 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
 
 - `apps/panel-app/` con shell Tauri v2 (`com.atlas.panel`, ventana propia) y
   `src-tauri/src/main.rs` con los comandos `api_get` / `api_post`
-  (`reqwest`, timeout 8 s). El backend **solo acepta rutas `/v1/...`**; el
-  webview no puede elegir host ni convertir el comando en un proxy.
+  (`reqwest`, timeout 8 s, `connect_timeout` 2 s: mDNS anuncia
+  `atlas-hub.local` primero como IPv6 link-local y el relay solo escucha
+  IPv4). El backend **solo acepta rutas `/v1/...`**; el webview no puede
+  elegir host ni convertir el comando en un proxy.
 - `apps/panel/src/api.ts`: si corre dentro de Tauri usa `invoke`; si corre en
   el navegador (panel del relay) mantiene `fetch` + CORS. Un solo frontend.
+  `usePoll` refresca al instante al volver a primer plano/visible: con la
+  ventana oculta macOS suspende los temporizadores y el panel se quedaba con
+  el último fotograma (p. ej. una tarjeta de error tras un microcorte).
 - `apps/panel/vite.config.ts`: `PANEL_BASE` y `PANEL_OUT_DIR` parametrizables
   (defecto `/panel/` y `dist` para el relay).
 - Builds:
@@ -400,11 +405,14 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
 
 ### F6: temperatura y curva (2026-11-29)
 
-- Tarjeta «Temperatura» (web y app): resumen compacto (CPU y RPM) que se
-  despliega al pasar el ratón o al hacer clic (el clic lo fija). Dentro:
-  CPU/PCH/batería, RPM y modo del ventilador, curva, salud de batería, alertas
-  y una sparkline de 24 h desde `/v1/thermal/history`; las unidades `mbpfan` y
-  `atlas-thermal` aparecen en Servicios.
+- La temperatura no tiene tarjeta propia: es el **cuarto KPI** de la fila
+  (Servicios, Peticiones, Memoria, **Temperatura**, Disco, Uptime, Energía;
+  siete columnas en escritorio, 3/2/1 al estrechar). La losa muestra CPU y
+  RPM; al pasar el ratón o al hacer clic (el clic lo fija y `aria-expanded`
+  lo refleja) se despliega un panel flotante con CPU/PCH/batería, RPM y modo
+  del ventilador, curva, salud de batería, alertas y una sparkline de 24 h
+  desde `/v1/thermal/history`. Las unidades `mbpfan` y `atlas-thermal`
+  aparecen en Servicios.
 - Editor de curva (solo app macOS, doble confirmación): cinco valores
   validados en React, otra vez en Rust (`set_fan_curve`) y otra en el helper
   (`atlas-set-curve`). Tras aplicar se refresca `/v1/thermal`.
@@ -412,9 +420,14 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
   clave `thermal_ed25519` escribiendo el JSON por stdin.
 - Verificación: `cargo test -p atlas-panel` (4 pasan, 2 ignoradas),
   `cargo fmt --check`, build del panel web y prueba real del helper (curva
-  válida aplicada y curva inválida rechazada). Bundle firmado (13 MB) con
-  identidad Apple Development, instalado en `~/Applications/Hub Panel.app` y
-  firma profunda válida; confirmación visual del usuario pendiente.
+  válida aplicada y curva inválida rechazada). En el panel web desplegado se
+  comprobó que hover y clic abren el detalle (`aria-expanded=true` y
+  `.thermal-detail` con CPU/PCH/batería/ventilador y curva), y se alineó su
+  tipografía con el panel (valores en mono 15 px, notas a 10,5 px; el texto
+  heredaba 16 px por no estar bajo `.row`). Bundle
+  reconstruido (13 MB) con el KPI térmico, firmado con Apple Development,
+  instalado con `ditto` en `~/Applications/Hub Panel.app` (firma profunda
+  válida) y relanzado; confirmación visual del usuario pendiente.
 
 ## 8. Pruebas
 
