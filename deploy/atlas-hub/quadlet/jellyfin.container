@@ -10,5 +10,9 @@ PublishPort=8096:8096
 Network=atlas-services.network
 ContainerName=jellyfin
 
+# Límite de CPU del servicio (política del hub): 2,5 núcleos.
+[Service]
+CPUQuota=250%
+
 [Install]
 WantedBy=default.target

@@ -79,9 +79,9 @@ idempotente `install-thermal.sh`):
   manual con el paquete a 47 °C; `no_turbo=1` y `max_perf_pct=90`. Prueba de
   carga real (4 hilos, 90 s): meseta de **64 °C** (PCH 56 °C) y ventilador
   subiendo a ~2350 RPM; helper probado con curva válida e inválida (rechazada).
-- **Pendiente:** los `CPUQuota` de Jellyfin (250 %) y Nextcloud (150 %) se
-  aplicarán en la fase de optimización; no hacen falta para la térmica según la
-  prueba de carga.
+- **CPUQuota:** Jellyfin 250 % y Nextcloud 150 % en sus quadlets (fase de
+  optimización, 2026-11-30); no hacían falta para la térmica según la prueba
+  de carga.
 
 ```
 atlas-hub (Debian 13 · 8 GB · SSD 128 GB · WiFi)
@@ -193,7 +193,10 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
   (idempotente, root) las instala en
   `/opt/services/.config/containers/systemd/`, crea secretos si faltan, baja
   imágenes y arranca todo. Tras cambiar un quadlet: commit → pull en el hub →
-  re-ejecutar `sudo bash /opt/atlas/repo/deploy/atlas-hub/setup-services.sh`.
+  re-ejecutar `sudo bash /opt/atlas/repo/deploy/atlas-hub/setup-services.sh`
+  (reinicia Nextcloud y Jellyfin para que los límites nuevos se apliquen).
+- **Límites de CPU:** Jellyfin `CPUQuota=250%` y Nextcloud `150%` (sección
+  `[Service]` del quadlet; Quadlet la pasa tal cual a systemd).
 - **Arranque automático:** los quadlets llevan
   `[Install] WantedBy=default.target` y el usuario `services` tiene `linger`.
   `systemctl --user enable` **falla a propósito** («transient or generated»,
@@ -492,11 +495,11 @@ curl http://atlas-hub.local:8765/v1/health   # NO vale 127.0.0.1
   iCloud a Nextcloud; protección térmica con mbpfan y límites de CPU; vigilancia
   térmica con `atlas-thermal` (histórico, avisos Telegram, parada y apagado
   ordenado), endpoints `/v1/thermal` y `/v1/hub`, comando `/hub` y tarjeta con
-  editor de curva en Hub Panel.
+  editor de curva en Hub Panel; `CPUQuota` de Jellyfin (250 %) y Nextcloud
+  (150 %).
 - **Pendientes declarados:** prueba real desde el iPhone fuera de casa
   (Tailscale); revisión de `tailscaled` en cada mantenimiento (aplazada por
-  ahora); `CPUQuota` de Jellyfin/Nextcloud en la fase de optimización y soak
-  térmico largo opcional.
+  ahora) y soak térmico largo opcional.
 - **Mejoras futuras:** HTTPS con certificado de Tailscale (`tailscale cert`)
   para servicios y, con él, ventana propia de Cockpit en Hub Panel; media en
   disco externo cuando la librería crezca.

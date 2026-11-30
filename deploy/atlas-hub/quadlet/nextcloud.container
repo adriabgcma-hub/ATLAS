@@ -12,5 +12,9 @@ PublishPort=8080:80
 Network=atlas-services.network
 ContainerName=nextcloud
 
+# Límite de CPU del servicio (política del hub): 1,5 núcleos.
+[Service]
+CPUQuota=150%
+
 [Install]
 WantedBy=default.target

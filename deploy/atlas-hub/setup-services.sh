@@ -46,7 +46,10 @@ echo "== bajando imágenes (puede tardar varios minutos) =="
 
 echo "== arrancando unidades =="
 "${U[@]}" systemctl --user daemon-reload
-"${U[@]}" systemctl --user start mariadb.service nextcloud.service jellyfin.service
+"${U[@]}" systemctl --user start mariadb.service
+# restart, no start: los cuadros ya activos no reaplican límites de la unidad
+# (p. ej. CPUQuota) hasta que se recrean.
+"${U[@]}" systemctl --user restart nextcloud.service jellyfin.service
 
 echo "== esperando a que respondan =="
 for i in $(seq 1 36); do
