@@ -517,6 +517,13 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 - **Descripción:** revisión de estabilidad e independencia tras un reinicio manual del relay. **Hub Panel:** `connect_timeout` de 2 s en reqwest —mDNS anuncia `atlas-hub.local` primero como IPv6 link-local y el relay solo escucha IPv4, así que un intento podía consumir los 8 s y mostrar «sin conexión»— y `usePoll` refresca al instante con `visibilitychange`/`focus` para no dejar congelado el último fotograma cuando macOS suspende el webview. **Relay:** unit con `Restart=always`, `RestartSec=5`, `TimeoutStopSec=15`, `StartLimitIntervalSec=60`/`Burst=5`, `TasksMax=64` y `MemoryMax=512M`, instalado en `atlas-hub` y verificado con `systemctl show`. **Independencia:** relay y watchdog viven en el servidor (no dependen del Mac); el panel reinicia el relay por SSH aunque esté caído; Nextcloud/Jellyfin caídos no afectan a `/v1/health`. **Verificación:** `tsc`, 4 pruebas Rust, prueba real de health por el cliente del panel (0,54 s), bundle firmado e instalado, `systemd-analyze verify` del unit y `/v1/health` OK.
 - **Documentación relacionada:** `docs/atlas-hub.md` §6 y §11, `docs/panel-app-plan.md` §F1.
 
+### Optimización del hub: CPUQuota y log sin secretos (2026-11-30)
+
+- **Commit:** `37ccca5`, `4eb34da`
+- **Fecha:** `2026-11-30`
+- **Descripción:** cierre del pendiente de optimización. Jellyfin `CPUQuota=250%` y Nextcloud `150%` en sus quadlets (sección `[Service]`, que Quadlet pasa a systemd); `setup-services.sh` reinicia Nextcloud y Jellyfin porque `start` no recrea una unidad ya activa. El log de instalación pasa a `600` porque el resumen imprime las credenciales de la BD. **Verificación:** `cpu.max` 250000/100000 y 150000/100000, contenedores recreados (Nextcloud 302, Jellyfin 200) y MariaDB sin reiniciar; prueba manual de envío del aviso térmico ejecutada por el usuario con un script puntual sobre `atlas-thermal` (sin tocar umbrales).
+- **Documentación relacionada:** `docs/atlas-hub.md` §3, §5 y §12.
+
 ## Plantilla para futuras implementaciones
 
 ### Nombre exacto del commit
