@@ -104,10 +104,12 @@ pub fn match_score(candidate: &str, wanted: &str) -> Option<u32> {
     if candidate_norm.starts_with(&wanted_norm) || token_prefix {
         return Some(10);
     }
-    // Con pocas letras, exigir la misma longitud evita que «mail» resuelva
-    // «Gmail» solo por una inserción.
+    // Con consultas de ≤4 letras, exigir la misma inicial evita que «mail»
+    // resuelva «Gmail» por una inserción, sin impedir omitir una letra
+    // («qodr» → «Qoder»).
     let candidate_len = candidate_norm.chars().count();
-    if wanted_len <= 4 && candidate_len != wanted_len {
+    let same_initial = candidate_norm.chars().next() == wanted_norm.chars().next();
+    if wanted_len <= 4 && candidate_len != wanted_len && !same_initial {
         return None;
     }
     let allowed = if wanted_len <= 5 { 1 } else { 2 };
@@ -346,6 +348,12 @@ mod tests {
         // El nombre corto no se pega a otra app solo por parecerse.
         let with_gmail = vec![app("Gmail", "com.google.Gmail")];
         assert!(find_installed(&with_gmail, Some("mail"), None).is_none());
+        // Pero sí admite omitir una letra si comparte la inicial.
+        let qoder = vec![app("Qoder", "com.qoder.desktop")];
+        assert_eq!(
+            find_installed(&qoder, Some("qodr"), None).unwrap().name,
+            "Qoder"
+        );
         assert!(find_installed(&catalog, Some("x"), None).is_none());
     }
 
