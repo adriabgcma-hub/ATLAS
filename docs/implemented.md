@@ -6,6 +6,32 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 
 ## Historial
 
+### Tarjetas por turno, vía directa de accesibilidad y abrir web
+
+- **Commits:** `a59242b`, `f47a12e`
+- **Fecha:** `2026-12-02`
+- **Descripción:** correcciones tras reproducir los tests 1–7 con la app real.
+  **Tarjetas pasadas:** un turno fallido sin respuesta dejaba sus tarjetas al
+  final y se acumulaban; ahora un mensaje nuevo del usuario limpia `toolCards`
+  y solo se dejan al final las del último request. **Abrir web:** nueva
+  herramienta `hefesto_open_url` (`{url}` http/https ≤2048 B) que abre con
+  `/usr/bin/open`, sin tarjeta previa, con tarjeta `Abrir la web` y burbuja
+  HEFESTO; la URL no se persiste en el journal y una invocación en vuelo tras
+  reinicio queda `unknown`. **Vía directa:** el prompt y las descripciones usan
+  ventanas, apps, multimedia y web por su herramienta; `hefesto_keyboard` queda
+  solo para peticiones explícitas de teclear o pulsar un atajo. **Turnos:**
+  `MAX_TURNS` sube de 4 a 8 y el ruteo de «agenda/eventos» apunta a
+  `calendar_read` (antes iba a `hefesto_system` y moría con `max_turns`).
+  Verificación: Rust 233 tests (2 ignoradas), Python 345, frontend 73, build,
+  lint, clippy y fmt limpios. Relay desplegado y `/v1/health` OK; bundle Atlas
+  reconstruido, firmado e instalado. Prueba en vivo: «abre la web example.com»
+  usó `hefesto_open_url` (burbuja + tarjeta `Abrir la web`) y abrió Safari; la
+  consulta multi-dato del sistema llegó a recuperar cpu, batería, red, volúmenes
+  y procesos (turno 6/8) pero la llamada final de Groq devolvió `http_429` por
+  el volumen de pruebas de la sesión.
+- **Documentación relacionada:** `docs/contracts.md`, `docs/hefesto-plan.md`,
+  `docs/implementation-plan.md`.
+
 ### Revisión de bugs y mejoras: URLs, tarjetas, volumen, sistema, calendario y acceso remoto
 
 - **Commits:** `1273eea`, `95546ef`
