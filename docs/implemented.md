@@ -6,6 +6,35 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 
 ## Historial
 
+### Revisión de bugs y mejoras: URLs, tarjetas, volumen, sistema, calendario y acceso remoto
+
+- **Commit:** `1273eea`
+- **Fecha:** `2026-12-02`
+- **Descripción:** tanda de siete mejoras pedidas por el usuario.
+  **URLs:** `tauri-plugin-opener` abre enlaces `http/https` del chat fuera del
+  webview; esquemas locales o relativos se rechazan. **Órbitas:** las fases de
+  calendario muestran «Atlas · Consultando/Editando calendario», el resto usa
+  un nombre legible y el cambio de fase retira la órbita anterior de inmediato.
+  **Tarjetas de herramientas:** contrato `tool.result` (Python/Rust/TS, canal
+  `tool-result`) con resumen seguro y estado
+  `succeeded/failed/rejected/cancelled`; solo para efectos y errores, sin
+  persistencia, colocadas antes de la respuesta del turno. **Volumen:**
+  `hefesto.media` gana `volume_set` (`level` 0–100) y lee/ajusta volumen y
+  silencio por CoreAudio (funciona con entrada segura), con fallback a teclas;
+  el journal valida `bad_level`. **Sistema:** `hefesto.system` añade `cpu`,
+  `battery`, `network`, `volumes` y `processes` con binarios fijos, timeouts de
+  2/5 s y salida acotada. **Calendario:** `REPORT` paralelo (4 hilos, deadline
+  20 s) con rango UTC exacto y caché de 5 min. **Acceso remoto:** app y Hub
+  Panel prueban LAN y caen a MagicDNS; el reinicio SSH del panel reintenta solo
+  ante código 255. **Repositorio:** auditoría sin reestructuración y mapa en
+  `docs/index.md`. El protocolo sigue en v9 porque el cambio de media es
+  aditivo. Verificación: Rust 227 tests + 2 ignoradas, Python 337, frontend 71,
+  `npm run build`/`lint`, clippy y fmt limpios. Relay desplegado y `/v1/health`
+  OK. La prueba visual en la app queda pendiente de la siguiente sesión.
+- **Documentación relacionada:** `docs/contracts.md`, `docs/hefesto-plan.md`,
+  `docs/relay-api.md`, `docs/panel-app-plan.md`, `docs/atlas-hub.md`,
+  `docs/architecture.md`, `docs/index.md`, `docs/implementation-plan.md`.
+
 ### Optimización tanda 2: workspaces, tests, CalDAV, sweep, runtime y panel
 
 - **Commits:** `2cb3e17`, `2dfe735`, `98e5f21`, `b6880e7`, `98fad55`, `7f15147`
