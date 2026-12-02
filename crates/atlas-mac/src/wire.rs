@@ -7,6 +7,7 @@ pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 pub const MAX_PATH_BYTES: usize = 1024;
 pub const MAX_WRITE_BYTES: usize = 16 * 1024;
 pub const MAX_HASH_HEX: usize = 64;
+pub const MAX_URL_BYTES: usize = 2048;
 pub const LEASE_MILLIS: u64 = 15_000;
 pub const MAX_WIRE_INTEGER: u64 = i64::MAX as u64;
 
@@ -467,6 +468,67 @@ pub struct CapturePayload {
     pub target: CaptureTarget,
 }
 
+/// URL absoluta `http`/`https` para abrir en el navegador por defecto.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct WebUrl(String);
+
+impl WebUrl {
+    pub fn new(value: impl Into<String>) -> Result<Self> {
+        let value = value.into();
+        if value.len() > MAX_URL_BYTES || value.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(Error::InvalidUrl);
+        }
+        let Some((scheme, rest)) = value.split_once("://") else {
+            return Err(Error::InvalidUrl);
+        };
+        if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
+            return Err(Error::InvalidUrl);
+        }
+        // Autoridad no vacía: rechaza "http:///ruta".
+        if rest.is_empty() || rest.starts_with('/') {
+            return Err(Error::InvalidUrl);
+        }
+        let parsed = reqwest::Url::parse(&value).map_err(|_| Error::InvalidUrl)?;
+        if parsed.host_str().is_none_or(str::is_empty) {
+            return Err(Error::InvalidUrl);
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for WebUrl {
+    type Error = Error;
+    fn try_from(value: String) -> Result<Self> {
+        Self::new(value)
+    }
+}
+
+impl From<WebUrl> for String {
+    fn from(value: WebUrl) -> Self {
+        value.0
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenUrlPayload {
+    pub url: WebUrl,
+}
+
+impl OpenUrlPayload {
+    pub fn new(url: impl Into<String>) -> Result<Self> {
+        Ok(Self {
+            url: WebUrl::new(url)?,
+        })
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ToolArguments {
@@ -481,6 +543,7 @@ pub enum ToolArguments {
     System(SystemPayload),
     Terminal(TerminalPayload),
     Capture(CapturePayload),
+    OpenUrl(OpenUrlPayload),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -582,6 +645,8 @@ pub enum ToolId {
     Terminal,
     #[serde(rename = "hefesto.capture")]
     Capture,
+    #[serde(rename = "hefesto.open_url")]
+    OpenUrl,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

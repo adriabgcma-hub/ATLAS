@@ -50,7 +50,7 @@ class ShouldShowToolCardTests(unittest.TestCase):
     def test_los_efectos_dejan_tarjeta(self):
         for name in ("calendar_write", "hefesto_write_file", "hefesto_rename",
                      "hefesto_keyboard", "hefesto_media", "hefesto_terminal",
-                     "hefesto_capture", "hefesto_echo"):
+                     "hefesto_capture", "hefesto_echo", "hefesto_open_url"):
             self.assertTrue(
                 atlas_relay.should_show_tool_card(name, {}, "succeeded"), name)
 
@@ -97,6 +97,12 @@ class ToolCardSummaryTests(unittest.TestCase):
             atlas_relay.tool_card_summary("hefesto_windows",
                                           {"action": "focus", "app": "Safari"}),
             "Traer al frente la ventana de Safari")
+
+    def test_abrir_web_no_filtra_la_url(self):
+        summary = atlas_relay.tool_card_summary(
+            "hefesto_open_url", {"url": "https://example.com/?token=secreto"})
+        self.assertEqual(summary, "Abrir la web")
+        self.assertNotIn("token", summary)
 
 
 if __name__ == "__main__":

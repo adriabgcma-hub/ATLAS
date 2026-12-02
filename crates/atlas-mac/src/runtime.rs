@@ -212,6 +212,7 @@ pub struct Runtime<T: Transport> {
     system_bridge: Option<std::sync::Arc<dyn crate::system::SystemBridge>>,
     terminal_bridge: Option<std::sync::Arc<dyn crate::terminal::TerminalBridge>>,
     capture_bridge: Option<std::sync::Arc<dyn crate::capture::CaptureBridge>>,
+    open_url_bridge: Option<std::sync::Arc<dyn crate::open_url::OpenUrlBridge>>,
     session: Option<Session>,
     phase: Phase,
     detail: Option<&'static str>,
@@ -237,6 +238,7 @@ impl<T: Transport> Runtime<T> {
             system_bridge: None,
             terminal_bridge: None,
             capture_bridge: None,
+            open_url_bridge: None,
             session: None,
             phase: Phase::Connecting,
             detail: None,
@@ -302,6 +304,17 @@ impl<T: Transport> Runtime<T> {
         bridge: std::sync::Arc<dyn crate::capture::CaptureBridge>,
     ) -> Self {
         self.capture_bridge = Some(bridge);
+        self
+    }
+
+    /// Injects the macOS URL bridge into every executor session this runtime
+    /// spawns, enabling `hefesto.open_url`. Optional: without it the tool only
+    /// reports unavailability.
+    pub fn with_open_url_bridge(
+        mut self,
+        bridge: std::sync::Arc<dyn crate::open_url::OpenUrlBridge>,
+    ) -> Self {
+        self.open_url_bridge = Some(bridge);
         self
     }
 
@@ -426,6 +439,9 @@ impl<T: Transport> Runtime<T> {
         }
         if let Some(bridge) = &self.capture_bridge {
             executor = executor.with_capture_bridge(bridge.clone());
+        }
+        if let Some(bridge) = &self.open_url_bridge {
+            executor = executor.with_open_url_bridge(bridge.clone());
         }
         self.session = Some(Session { instance, executor });
         self.registered = false;

@@ -32,6 +32,7 @@ const HEFESTO_PHASES: Record<string, string> = {
   hefesto_system: 'Hefesto · Sistema',
   hefesto_terminal: 'Hefesto · Terminal',
   hefesto_capture: 'Hefesto · Captura',
+  hefesto_open_url: 'Hefesto · Abriendo la web',
 }
 
 /**

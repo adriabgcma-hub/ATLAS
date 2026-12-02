@@ -136,6 +136,9 @@ export function conversationReducer(
         ...base,
         sessionId: action.event.sessionId,
         messages: messages.length > MAX_MESSAGES ? messages.slice(-MAX_MESSAGES) : messages,
+        // Las tarjetas son del turno en curso: un mensaje nuevo del usuario
+        // abre turno y descarta las del anterior (evita tarjetas pasadas).
+        toolCards: message.role === 'user' ? [] : base.toolCards,
       }
     }
     case 'conversation.error': {

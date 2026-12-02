@@ -92,6 +92,28 @@ describe('conversationReducer', () => {
     expect(s3.toolCards.map((card) => card.status)).toEqual(['succeeded', 'failed'])
   })
 
+  it('un mensaje nuevo del usuario abre turno y descarta las tarjetas anteriores', () => {
+    const withCard = conversationReducer(initialConversationState, {
+      type: 'tool.result',
+      event: toolResult(),
+    })
+    const next = conversationReducer(withCard, {
+      type: 'conversation.message_appended',
+      event: appended('user', 'req-2'),
+    })
+    expect(next.toolCards).toEqual([])
+    // La respuesta del mismo turno no limpia tarjetas recién llegadas.
+    const replied = conversationReducer(next, {
+      type: 'tool.result',
+      event: toolResult({ requestId: 'req-2' }),
+    })
+    const answered = conversationReducer(replied, {
+      type: 'conversation.message_appended',
+      event: appended('assistant', 'req-2'),
+    })
+    expect(answered.toolCards).toHaveLength(1)
+  })
+
   it('una sesión nueva limpia las tarjetas y la rehidratación las conserva', () => {
     const withCard = conversationReducer(initialConversationState, {
       type: 'tool.result',

@@ -35,7 +35,12 @@ export function buildConversationItems(
     }
     items.push({ kind: 'message', message, index })
   })
+  // Solo las tarjetas del turno vivo (último request) quedan al final mientras
+  // la respuesta no llega; las de turnos anteriores sin respuesta son restos y
+  // no deben reaparecer debajo.
+  const lastRequestId = messages.length > 0 ? messages[messages.length - 1].requestId : ''
   for (const [requestId, cards] of cardsByRequest) {
+    if (requestId !== lastRequestId) continue
     const from = renderedCards.get(requestId) ?? 0
     if (from < cards.length) pushCards(requestId, from)
   }

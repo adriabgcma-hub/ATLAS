@@ -1366,6 +1366,10 @@ TERMINAL = {"submissionId": "submission-terminal", "requestId": "request-1",
 CAPTURE = {"submissionId": "submission-capture", "requestId": "request-1",
            "sessionId": "session-1", "taskId": "task-capture",
            "toolId": "hefesto.capture", "arguments": {"target": "screen"}}
+OPEN_URL = {"submissionId": "submission-open-url", "requestId": "request-1",
+            "sessionId": "session-1", "taskId": "task-open-url",
+            "toolId": "hefesto.open_url",
+            "arguments": {"url": "https://example.com/"}}
 
 
 class TerminalJournalTests(JournalFixture, unittest.TestCase):
@@ -1476,6 +1480,50 @@ class CaptureJournalTests(JournalFixture, unittest.TestCase):
     def test_capture_reinicio_pendiente_queda_unknown_y_no_reenvia(self):
         self.ready()
         ack = self.ok("submit", peer=CONTROLLER, **CAPTURE)
+        self.restart()
+        self.ready(instance="instance-2")
+        self.assertIsNone(self.next())
+        outcome = self.ok("outcome", peer=CONTROLLER, invocationId=ack["invocationId"])
+        self.assertEqual(outcome["state"], "unknown")
+        self.assertIsNone(outcome["output"])
+
+
+class OpenUrlJournalTests(JournalFixture, unittest.TestCase):
+    def test_open_url_submit_next_result(self):
+        self.ready()
+        ack = self.ok("submit", peer=CONTROLLER, **OPEN_URL)
+        invocation = self.next()
+        self.assertEqual(invocation["invocationId"], ack["invocationId"])
+        self.assertEqual(invocation["toolId"], "hefesto.open_url")
+        self.assertEqual(invocation["arguments"], {"url": "https://example.com/"})
+        result = self.ok("result", **self.result_fields(
+            invocation, output={"text": "Abierta la web «example.com»"}))
+        self.assertEqual(result["state"], "succeeded")
+
+    def test_open_url_rechaza_urls_no_web(self):
+        self.ready()
+        cases = (({"url": "ftp://example.com"}, "bad_url"),
+                 ({"url": "file:///etc/passwd"}, "bad_url"),
+                 ({"url": "http://"}, "bad_url"),
+                 ({"url": "http:///ruta"}, "bad_url"),
+                 ({"url": ""}, "bad_url"),
+                 ({"url": "https://example.com", "text": "x"}, "bad_argument"),
+                 ({"url": 3}, "bad_argument"),
+                 ({}, "bad_argument"))
+        for index, (arguments, code) in enumerate(cases):
+            with self.subTest(arguments=arguments):
+                self.error(code, "submit", peer=CONTROLLER,
+                           **self.open_url(arguments,
+                                           submissionId=f"submission-ou-{index}",
+                                           taskId=f"task-ou-{index}"))
+
+    @staticmethod
+    def open_url(arguments, **changes):
+        return {**OPEN_URL, **changes, "arguments": arguments}
+
+    def test_open_url_reinicio_pendiente_queda_unknown_y_no_reenvia(self):
+        self.ready()
+        ack = self.ok("submit", peer=CONTROLLER, **OPEN_URL)
         self.restart()
         self.ready(instance="instance-2")
         self.assertIsNone(self.next())

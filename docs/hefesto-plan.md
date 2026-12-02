@@ -162,6 +162,7 @@ solicitudes**. El servidor deriva identidad y permisos de la conexión TLS.
 | `hefesto.system` | `hefesto_system` (`requiresConfirmation: False`) | `{action: os\|disk\|uptime\|memory\|cpu\|battery\|network\|volumes\|processes}` | `{text}` con la salida acotada |
 | `hefesto.terminal` | `hefesto_terminal` (`requiresConfirmation: True`) | `{program, args}` | `{text}` con la salida acotada |
 | `hefesto.capture` | `hefesto_capture` (`requiresConfirmation: True`) | `{target: screen}` | `{text}` con el nombre del PNG y el texto reconocido |
+| `hefesto.open_url` | `hefesto_open_url` (`requiresConfirmation: False`) | `{url}` http/https ≤2048 B | `{text}` resumen `Abierta la web «host»` |
 | `hefesto.file_info` | — (interna) | `{path}` | `{exists, size\|null, sha256\|null}` o `{text}` si rechaza |
 
 `expectedHash` lo inyecta el relay desde el plan (`file_info`): `null` crea en
@@ -214,6 +215,11 @@ para no volcar las ~300 instaladas ni gastar tokens. El cierre es **solo suave**
 fuerza. `list` no produce burbuja —es lectura y la redacta Atlas—; los efectos de
 `open`/`close` sí emiten la burbuja `agent: hefesto` y, como las escrituras, quedan
 `unknown` si el dispositivo se reinició con la acción en vuelo.
+
+El teclado es el **último recurso**: solo se usa cuando el usuario pide
+explícitamente teclear un texto o pulsar un atajo concreto. Ventanas, apps,
+accesibilidad, volumen, reproducción y abrir webs van siempre por su herramienta
+directa; nunca se simula su efecto con teclas.
 
 `keyboard` escribe texto o pulsa un atajo en la app **en primer plano**, sin
 activarla ni elegir ventana o campo: `action` vale `type` (con `text` no vacío,
@@ -278,6 +284,16 @@ sin shell, con el entorno limpio, timeout de 2 s (5 s en los lentos), grupo de
 procesos propio y salida de ≤16 KiB (`ps` se corta a 25 líneas). El relay
 expone `hefesto_system` con `requiresConfirmation: False`: es información del
 sistema trivial por adaptador, sin tarjeta y sin burbuja.
+
+`open_url` abre una URL `http`/`https` (≤2048 bytes, sin controles ni espacios y
+con host) en el navegador por defecto con `/usr/bin/open` (argv directo, entorno
+limpio, timeout de 15 s). El relay expone `hefesto_open_url` con
+`requiresConfirmation: False`: no abre tarjeta previa y, al terminar, deja una
+tarjeta `Abrir la web` y una burbuja HEFESTO `Abierta la web «host»`. La URL no
+se persiste (puede llevar tokens o parámetros privados): vive en memoria hasta el
+`next` y una invocación en vuelo tras reinicio queda `unknown`, sin reentrega. Si
+no está claro si el usuario quiere una app instalada o una web, el modelo
+pregunta antes de abrir.
 
 ### Estado, duplicados y fallos
 

@@ -351,6 +351,23 @@ la captura real con TCC concedido quedó verificada el 2026-11-08.
       versionados) sin reestructuración de riesgo; `docs/index.md` añade el
       mapa del repositorio y distingue generados/ignorados de versionados
       (`apps/panel/dist` se commitea a mano).
+- [x] **Tarjetas pasadas (corregido 2026-12-02)**: las tarjetas de un turno
+      anterior sin respuesta se quedaban abajo acumuladas. Un mensaje nuevo del
+      usuario abre turno y limpia `toolCards`; `buildConversationItems` solo
+      deja al final las tarjetas del último request. Pruebas del reducer y de la
+      lista.
+- [x] **Vía directa y teclado explícito**: el prompt y las descripciones obligan
+      a usar `hefesto_windows`, `hefesto_apps`, `hefesto_media` o
+      `hefesto_open_url` para sus acciones; `hefesto_keyboard` queda solo para
+      cuando el usuario pide explícitamente teclear un texto o pulsar un atajo.
+- [x] **Abrir web y distinguir app/web**: nueva herramienta `hefesto_open_url`
+      (`{url}` http/https ≤2048 B) que abre en el navegador por defecto vía
+      `/usr/bin/open` sin tarjeta previa, con tarjeta `Abrir la web` y burbuja
+      HEFESTO. La URL no se persiste en el journal. El modelo piensa primero en
+      app y, si es web o no está claro, abre la web o pregunta.
+- [x] **Fallos de turnos y ruteo**: `MAX_TURNS` sube de 4 a 8 para consultas
+      multi-dato; el prompt rutea «agenda/eventos/calendario» a `calendar_read`
+      (antes se iba a `hefesto_system` y moría con `max_turns`).
 
 ## Regla de avance
 

@@ -87,8 +87,19 @@ SYSTEM_FIXED = (
     "sin abreviarlos ni alterarlos. Reporte el resultado de las herramientas "
     "tal cual, sin reinterpretarlo ni inventar motivos. "
     "Si el canal actual es Telegram, sé más breve. "
-    "Tienes herramientas de calendario: úsala cuando pregunten por eventos "
-    "en vez de inventar. "
+    "Tienes herramientas de calendario: úsala cuando pregunten por eventos, "
+    "agenda o calendario (calendar_read para leer, calendar_write para editar) "
+    "en vez de inventar o usar otras herramientas. "
+    "Para abrir algo, decide primero si es una app instalada (hefesto_apps con "
+    "action=open) o una página web (hefesto_open_url con la URL http/https); si "
+    "no está claro cuál de las dos, pregunta al usuario antes de abrir. "
+    "Para ventanas usa hefesto_windows (mover, redimensionar, traer al frente) y "
+    "para apps usa hefesto_apps. Las acciones de accesibilidad y de control del "
+    "Mac se hacen siempre por la vía directa de su herramienta, nunca simuladas "
+    "con teclas. hefesto_keyboard es el último recurso y SOLO se usa si el "
+    "usuario pide explícitamente teclear un texto o pulsar un atajo concreto; "
+    "nunca la uses para simular ventanas, accesibilidad, abrir webs ni otros "
+    "efectos que otra herramienta ya cubra. "
     "Para cualquier acción que cubra una de tus herramientas (calendario o "
     "Hefesto), llama la herramienta directamente y deja que la confirmación la "
     "gestione el sistema con su tarjeta: no pidas permiso tú con palabras. Solo "
@@ -110,7 +121,7 @@ USER_AGENT = "AtlasRelay/3"
 TERMINAL_STATES = {"idle", "cancelled", "completed", "failed"}
 
 CONFIRM_TIMEOUT_S = 300
-MAX_TURNS = 4
+MAX_TURNS = 8
 
 # Palabras que cuentan como confirmación explícita desde Telegram (texto libre).
 CONFIRM_WORDS = {
@@ -316,8 +327,10 @@ HEFESTO_KEYBOARD_TOOL = {
     "description": ("Escribe texto o pulsa un atajo en la app en primer plano del Mac con "
                     "Hefesto. action=type escribe `text` (máx. 4096 bytes, sin saltos de "
                     "línea ni controles); action=combo pulsa `combo` con la gramática "
-                    "mods+tecla (cmd, shift, alt, ctrl; p. ej. cmd+s). Cada tecleo pide "
-                    "confirmación."),
+                    "mods+tecla (cmd, shift, alt, ctrl; p. ej. cmd+s). Úsala SOLO cuando el "
+                    "usuario pida explícitamente teclear un texto o pulsar un atajo; para "
+                    "ventanas, apps, accesibilidad, volumen o abrir webs usa su herramienta "
+                    "directa y no simules el efecto con teclas. Cada tecleo pide confirmación."),
     "schema": {
         "type": "object",
         "properties": {
@@ -464,10 +477,31 @@ HEFESTO_CAPTURE_TOOL = {
     },
 }
 
+HEFESTO_OPEN_URL_TOOL = {
+    "id": "hefesto_open_url",
+    "risk": "external",
+    # Como abrir una app: visible y reversible, sin tarjeta previa. La tarjeta
+    # de resultado la emite _handle_tool_call al terminar (efecto).
+    "requiresConfirmation": False,
+    "description": ("Abre una URL http o https en el navegador por defecto del Mac con "
+                    "Hefesto. Úsala cuando te pidan abrir una página web (no una app). "
+                    "Si no está claro si se refiere a una app instalada o a una web, "
+                    "pregunta antes de abrir."),
+    "schema": {
+        "type": "object",
+        "properties": {
+            "url": {"type": "string",
+                    "description": "URL absoluta http o https (máx. 2048 bytes)"},
+        },
+        "required": ["url"],
+    },
+}
+
 HEFESTO_TOOLS = [HEFESTO_TOOL, HEFESTO_LIST_TOOL, HEFESTO_READ_TOOL,
                  HEFESTO_WRITE_TOOL, HEFESTO_RENAME_TOOL, HEFESTO_APPS_TOOL,
                  HEFESTO_KEYBOARD_TOOL, HEFESTO_MEDIA_TOOL, HEFESTO_WINDOWS_TOOL,
-                 HEFESTO_SYSTEM_TOOL, HEFESTO_TERMINAL_TOOL, HEFESTO_CAPTURE_TOOL]
+                 HEFESTO_SYSTEM_TOOL, HEFESTO_TERMINAL_TOOL, HEFESTO_CAPTURE_TOOL,
+                 HEFESTO_OPEN_URL_TOOL]
 
 # Traducción de las acciones del modelo a las del wire v7 de ventanas (valores
 # distintos de hefesto.apps para que el enum untagged del dispositivo no confunda).
@@ -698,6 +732,8 @@ def tool_card_summary(name: str, args: dict) -> str:
         return "Ejecutar comando"
     if name == "hefesto_capture":
         return "Capturar pantalla y leer texto"
+    if name == "hefesto_open_url":
+        return "Abrir la web"
     return "Herramienta"
 
 
@@ -1422,6 +1458,8 @@ class Brain:
             return self._terminal(job, args)
         if tool_id == "hefesto_capture":
             return self._capture(job, args)
+        if tool_id == "hefesto_open_url":
+            return self._open_url(job, args)
         if tool_id == "calendar_read":
             tz_name = self.cfg["timezone"]
             period = str(args.get("period", "")).strip().lower()
@@ -1677,6 +1715,31 @@ class Brain:
         text = str(output.get("text") or "")
         if action in ("open", "close") and (text.startswith("Abierta «")
                                             or text.startswith("Cerrada «")):
+            self._hefesto_note(job["session_id"], text)
+        return text
+
+    def _open_url(self, job: dict, args: dict) -> str:
+        """Abre una URL http/https en el navegador por defecto; sin tarjeta previa."""
+        url = args.get("url")
+        if not isinstance(url, str) or not url:
+            return "falta url"
+        try:
+            encoded = url.encode("utf-8")
+        except UnicodeError:
+            return "url no válida (solo http o https)"
+        if len(encoded) > 2048:
+            return "url demasiado larga (máx. 2048 bytes)"
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return "url no válida (solo http o https)"
+        invocation_id, error = self._hefesto_submit("hefesto.open_url", job, {"url": url})
+        if error is not None:
+            return error
+        output = self._hefesto_wait(invocation_id, job, 20.0)
+        if isinstance(output, str):
+            return output
+        text = str(output.get("text") or "")
+        if text.startswith("Abierta la web «"):
             self._hefesto_note(job["session_id"], text)
         return text
 
@@ -2424,7 +2487,7 @@ class Brain:
         # o los títulos de ventana nunca se registra.
         logged = ("" if function.get("name") in
                   ("hefesto_write_file", "hefesto_keyboard", "hefesto_windows",
-                   "hefesto_terminal")
+                   "hefesto_terminal", "hefesto_open_url")
                   else str(function.get("arguments") or "")[:300])
         dlog(self, "TOOL", f"call tool={function.get('name')} args={logged} request={job.get('request_id')}")
         try:

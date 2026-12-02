@@ -276,6 +276,17 @@ relay expone `hefesto_capture` con `requiresConfirmation: True` y
 con riesgo `external`; sin burbuja. La imagen nunca sale del Mac: al modelo solo
 vuelve el texto reconocido.
 
+`hefesto.open_url` (`{url}`) abre una URL `http`/`https` (≤2048 B, sin controles
+ni espacios y con host) en el navegador por defecto del Mac con `/usr/bin/open`
+(argv directo, entorno limpio, timeout de 15 s). El relay expone
+`hefesto_open_url` con `requiresConfirmation: False` (vía directa, como abrir
+una app): no pide tarjeta previa y deja la tarjeta de resultado con
+`Abrir la web` más una burbuja HEFESTO `Abierta la web «host»`. El journal no
+persiste la URL (puede llevar tokens o parámetros privados): vive solo en
+memoria hasta el `next` y una invocación en vuelo tras reinicio queda `unknown`,
+sin reentrega. Si no está claro si el usuario quiere una app instalada o una
+web, el modelo pregunta antes de abrir.
+
 Rutas del protocolo (cuerpo exacto, sin campos extra):
 
 | Método y ruta | Rol | Cuerpo además de `protocolVersion: 9` | Respuesta |
@@ -302,6 +313,7 @@ Rutas del protocolo (cuerpo exacto, sin campos extra):
 | `hefesto.system` | `{action: os\|disk\|uptime\|memory\|cpu\|battery\|network\|volumes\|processes}` | `{text}` con la salida acotada |
 | `hefesto.terminal` | `{program, args}` | `{text}` con la salida acotada |
 | `hefesto.capture` | `{target: screen}` | `{text}` con el nombre del PNG y el texto reconocido |
+| `hefesto.open_url` | `{url}` http/https ≤2048 B | `{text}` resumen `Abierta la web «host»` |
 | `hefesto.file_info` (interna) | `{path}` | `{exists, size, sha256}` o `{text}` si rechaza |
 
 Operación del journal usada por el controlador: `POST /v1/hefesto/outcome` (rol controller)
@@ -449,6 +461,11 @@ turno). El journal trata `hefesto.apps` como efecto: no persiste contenido (solo
 gestión de ventanas.
 
 ### Teclado
+
+El teclado es el **último recurso**: solo se usa cuando el usuario pide
+explícitamente teclear un texto o pulsar un atajo concreto. Para ventanas, apps,
+accesibilidad, volumen, reproducción o abrir webs se usan sus herramientas
+directas y nunca se simula el efecto con teclas.
 
 `hefesto.keyboard` recibe `{action, text?, combo?}` con `action` obligatoria y
 solo `type` o `combo`; según la acción llega `text` o `combo`. La herramienta del

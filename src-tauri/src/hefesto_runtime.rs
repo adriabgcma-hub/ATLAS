@@ -122,7 +122,8 @@ impl Hefesto {
                         .with_terminal_bridge(Arc::new(crate::hefesto_terminal::MacTerminal::new()))
                         .with_capture_bridge(Arc::new(crate::hefesto_capture::MacCapture::new(
                             app.clone(),
-                        )));
+                        )))
+                        .with_open_url_bridge(Arc::new(crate::hefesto_open_url::MacOpenUrl));
                 }
                 hefesto_loop(runtime, Instant::now(), snapshot, commands, app, marker)
             });

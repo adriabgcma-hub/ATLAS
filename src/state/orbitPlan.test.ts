@@ -88,6 +88,12 @@ describe('planPhaseOrbit', () => {
       detail: '',
       color: HEFESTO_ORBIT_COLOR,
     })
+    expect(planPhaseOrbit('executing', 'hefesto_open_url')).toEqual({
+      key: 'executing:hefesto_open_url',
+      title: 'Hefesto · Abriendo la web',
+      detail: '',
+      color: HEFESTO_ORBIT_COLOR,
+    })
   })
 
   it('las tools de calendario se leen como acciones de Atlas', () => {

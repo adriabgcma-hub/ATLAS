@@ -1,4 +1,4 @@
-"""Isolated, authenticated Hefesto v9 journal (echo, read-only, write, apps, keyboard, media, windows, system, terminal and capture tools) and HTTPS listener."""
+"""Isolated, authenticated Hefesto v9 journal (echo, read-only, write, apps, keyboard, media, windows, system, terminal, capture and open_url tools) and HTTPS listener."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import ssl
 import threading
 import time
 import unicodedata
+import urllib.parse
 import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -265,7 +266,7 @@ def _validate(method, path, raw):
             "hefesto.echo", "hefesto.list_dir", "hefesto.read_file",
             "hefesto.write_file", "hefesto.rename", "hefesto.file_info", "hefesto.apps",
             "hefesto.keyboard", "hefesto.media", "hefesto.windows", "hefesto.system",
-            "hefesto.terminal", "hefesto.capture"):
+            "hefesto.terminal", "hefesto.capture", "hefesto.open_url"):
         raise _Rejected("unsupported_tool")
     if operation == "submit":
         args = body["arguments"]
@@ -394,6 +395,18 @@ def _validate(method, path, raw):
                 raise _Rejected("bad_action", 400)
             if set(args) != {"target"}:
                 raise _Rejected("bad_argument", 400)
+        elif body["toolId"] == "hefesto.open_url":
+            if set(args) != {"url"} or type(args["url"]) is not str:
+                raise _Rejected("bad_argument", 400)
+            try:
+                encoded = args["url"].encode("utf-8")
+            except UnicodeError:
+                raise _Rejected("bad_url", 400) from None
+            if len(encoded) > 2048:
+                raise _Rejected("bad_url", 400)
+            parsed = urllib.parse.urlsplit(args["url"])
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                raise _Rejected("bad_url", 400)
         else:
             if set(args) != {"path"}:
                 raise _Rejected("invalid_fields")
@@ -485,7 +498,7 @@ class Journal:
             # invocación en vuelo queda `unknown` y no se reentrega.
             side_effects = ("hefesto.write_file", "hefesto.apps", "hefesto.keyboard",
                             "hefesto.media", "hefesto.windows", "hefesto.system",
-                            "hefesto.terminal", "hefesto.capture")
+                            "hefesto.terminal", "hefesto.capture", "hefesto.open_url")
             pending_effects = [
                 row["invocation_id"]
                 for row in self._db.execute(
@@ -636,6 +649,10 @@ class Journal:
                 hidden.add("text")
             if data["toolId"] == "hefesto.terminal":
                 hidden.update(("program", "args"))
+            if data["toolId"] == "hefesto.open_url":
+                # La URL puede llevar tokens o parámetros privados: no se
+                # persiste; vive solo en memoria hasta el `next`.
+                hidden.add("url")
             redacted["arguments"] = {key: value for key, value in arguments.items()
                                      if key not in hidden}
             if "content" in arguments:
@@ -673,7 +690,8 @@ class Journal:
                               stored_text, int(wall * 1000) + INVOCATION_SECONDS * 1000,
                               now + INVOCATION_SECONDS))
             if ("content" in data["arguments"] or data["toolId"] == "hefesto.keyboard"
-                    or data["toolId"] == "hefesto.terminal"):
+                    or data["toolId"] == "hefesto.terminal"
+                    or data["toolId"] == "hefesto.open_url"):
                 self._contents[invocation_id] = data["arguments"]
             return {"protocolVersion": 9, "invocationId": invocation_id, "state": "pending"}
         if operation == "outcome":
@@ -698,7 +716,7 @@ class Journal:
                 submitted = json.loads(active["submission"])
                 arguments = submitted["arguments"]
                 if submitted["toolId"] in ("hefesto.write_file", "hefesto.keyboard",
-                                           "hefesto.terminal"):
+                                           "hefesto.terminal", "hefesto.open_url"):
                     # El contenido no persiste: si el proceso se reinició entre
                     # submit y next, la escritura queda `unknown` y no se entrega.
                     arguments = self._contents.get(active["invocation_id"])

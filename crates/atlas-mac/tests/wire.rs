@@ -393,6 +393,31 @@ fn ventanas_v7_aterrizan_en_su_variante_sin_robar_apps() {
 }
 
 #[test]
+fn open_url_aterriza_en_su_variante_y_valida_esquema() {
+    let typed: ToolArguments = serde_json::from_str(r#"{"url":"https://example.com/x"}"#).unwrap();
+    assert_eq!(
+        typed,
+        ToolArguments::OpenUrl(OpenUrlPayload {
+            url: WebUrl::new("https://example.com/x").unwrap(),
+        })
+    );
+    let id: ToolId = serde_json::from_str(r#""hefesto.open_url""#).unwrap();
+    assert_eq!(id, ToolId::OpenUrl);
+    for invalid in [
+        r#"{"url":"ftp://example.com"}"#,
+        r#"{"url":"file:///etc/passwd"}"#,
+        r#"{"url":"http://"}"#,
+        r#"{"url":""}"#,
+        r#"{"url":"https://example.com","text":"x"}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<ToolArguments>(invalid).is_err(),
+            "aceptó {invalid}"
+        );
+    }
+}
+
+#[test]
 fn system_v8_aterriza_en_su_variante_sin_robar_otras_acciones() {
     let disk: ToolArguments = serde_json::from_str(r#"{"action":"disk"}"#).unwrap();
     assert_eq!(

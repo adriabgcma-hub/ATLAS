@@ -38,6 +38,10 @@ mod hefesto_terminal;
 #[cfg(target_os = "macos")]
 mod hefesto_capture;
 
+/// Apertura de una URL en el navegador por defecto, solo en macOS.
+#[cfg(target_os = "macos")]
+mod hefesto_open_url;
+
 /// Ventana de tablas y exportación CSV.
 mod table;
 

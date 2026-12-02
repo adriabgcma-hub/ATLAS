@@ -865,6 +865,67 @@ class AppFlowTests(unittest.TestCase):
         self.assertEqual(self.brain._delegations, {})
 
 
+class OpenUrlFlowTests(unittest.TestCase):
+    """Flujo de `hefesto_open_url`: vía directa, sin tarjeta previa y burbuja al abrir."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="atlas-open-url-")
+        self.addCleanup(self.temp.cleanup)
+        self.brain = make_brain(self.temp.name)
+        self.journal = FakeJournal()
+        self.brain._hefesto_journal = self.journal
+        self.brain._hefesto_device = "mac-one"
+
+    def _notes(self):
+        return [e for e in self.brain.events
+                if e.get("kind") == "message" and e.get("agent") == "hefesto"]
+
+    def test_catalogo_ofrece_open_url_sin_confirmacion(self):
+        tool = next(t for t in self.brain.tool_defs() if t["id"] == "hefesto_open_url")
+        self.assertFalse(tool["requiresConfirmation"])
+        self.assertEqual(tool["schema"]["required"], ["url"])
+        self.assertEqual(sorted(tool["schema"]["properties"]), ["url"])
+
+    def test_abre_web_y_emite_burbuja(self):
+        sid = self.brain._active()["id"]
+        self.journal.accept("inv-url")
+        self.journal.outcomes["inv-url"] = {
+            "state": "succeeded", "output": {"text": "Abierta la web «example.com»"}}
+        with mock.patch.object(self.brain, "ask_confirmation") as ask:
+            out = self.brain.execute_tool("hefesto_open_url",
+                                          {"url": "https://example.com/"},
+                                          {**JOB, "session_id": sid})
+        self.assertEqual(out, "Abierta la web «example.com»")
+        ask.assert_not_called()
+        self.assertEqual(self.journal.submits[0]["toolId"], "hefesto.open_url")
+        self.assertEqual(self.journal.submits[0]["arguments"],
+                         {"url": "https://example.com/"})
+        notes = self._notes()
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0]["content"], "Abierta la web «example.com»")
+
+    def test_url_invalida_no_delega(self):
+        with mock.patch.object(self.brain, "_hefesto_submit") as submit:
+            for url in ("ftp://example.com", "file:///etc/passwd", "http:///ruta", ""):
+                self.assertIn("url", self.brain.execute_tool(
+                    "hefesto_open_url", {"url": url}, JOB))
+            self.assertIn("url", self.brain.execute_tool("hefesto_open_url", {}, JOB))
+        submit.assert_not_called()
+
+    def test_handle_tool_call_deja_tarjeta(self):
+        sid = self.brain._active()["id"]
+        self.journal.accept("inv-url")
+        self.journal.outcomes["inv-url"] = {
+            "state": "succeeded", "output": {"text": "Abierta la web «example.com»"}}
+        call = {"function": {"name": "hefesto_open_url",
+                             "arguments": json.dumps({"url": "https://example.com/"})}}
+        out = self.brain._handle_tool_call({**JOB, "session_id": sid}, call)
+        self.assertEqual(out, "Abierta la web «example.com»")
+        cards = [e for e in self.brain.events if e.get("kind") == "tool"]
+        self.assertEqual(cards[-1]["summary"], "Abrir la web")
+        self.assertEqual(cards[-1]["status"], "succeeded")
+
+
 class KeyboardFlowTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="atlas-kbd-")

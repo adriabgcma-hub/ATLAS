@@ -99,6 +99,7 @@ pub struct Executor {
     system_bridge: Option<std::sync::Arc<dyn crate::system::SystemBridge>>,
     terminal_bridge: Option<std::sync::Arc<dyn crate::terminal::TerminalBridge>>,
     capture_bridge: Option<std::sync::Arc<dyn crate::capture::CaptureBridge>>,
+    open_url_bridge: Option<std::sync::Arc<dyn crate::open_url::OpenUrlBridge>>,
 }
 
 impl Executor {
@@ -127,6 +128,7 @@ impl Executor {
             system_bridge: None,
             terminal_bridge: None,
             capture_bridge: None,
+            open_url_bridge: None,
         }
     }
 
@@ -185,6 +187,16 @@ impl Executor {
         bridge: std::sync::Arc<dyn crate::capture::CaptureBridge>,
     ) -> Self {
         self.capture_bridge = Some(bridge);
+        self
+    }
+
+    /// Injects the macOS URL bridge so `hefesto.open_url` opens a website in
+    /// the default browser. Without it the tool reports unavailability as text.
+    pub fn with_open_url_bridge(
+        mut self,
+        bridge: std::sync::Arc<dyn crate::open_url::OpenUrlBridge>,
+    ) -> Self {
+        self.open_url_bridge = Some(bridge);
         self
     }
 
@@ -451,6 +463,10 @@ impl Executor {
             (ToolId::Capture, ToolArguments::Capture(payload)) => match &self.capture_bridge {
                 Some(bridge) => crate::capture::handle_capture(bridge.as_ref(), payload)?,
                 None => OutputPayload::text("Hefesto no puede capturar la pantalla")?,
+            },
+            (ToolId::OpenUrl, ToolArguments::OpenUrl(payload)) => match &self.open_url_bridge {
+                Some(bridge) => crate::open_url::handle_open_url(bridge.as_ref(), payload)?,
+                None => OutputPayload::text("Hefesto no puede abrir la web")?,
             },
             _ => return Err(Error::InvalidArguments),
         };

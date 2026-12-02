@@ -74,12 +74,20 @@ describe('tarjetas de herramientas', () => {
     expect(items.map((item) => item.kind)).toEqual(['tool', 'message'])
   })
 
-  it('deja al final las tarjetas de un turno sin respuesta', () => {
+  it('deja al final las tarjetas del turno vivo sin respuesta', () => {
+    const items = buildConversationItems(
+      [msg({ requestId: 'req-1', role: 'user', content: 'abre algo' })],
+      [tool({ requestId: 'req-1' })],
+    )
+    expect(items.map((item) => item.kind)).toEqual(['message', 'tool'])
+  })
+
+  it('ignora las tarjetas de turnos anteriores sin respuesta', () => {
     const items = buildConversationItems(
       [msg({ requestId: 'req-2', content: 'Otra respuesta' })],
       [tool({ requestId: 'req-1' })],
     )
-    expect(items.map((item) => item.kind)).toEqual(['message', 'tool'])
+    expect(items.map((item) => item.kind)).toEqual(['message'])
   })
 
   it('usa la identidad de Hefesto para sus herramientas', () => {
