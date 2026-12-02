@@ -208,6 +208,9 @@ async fn api_post(path: String, body: Value) -> Result<Value, String> {
 /// comando remoto real vive en `authorized_keys` (comando forzado); aquí no se
 /// acepta nada del webview.
 const PANEL_SSH_HOSTS: [&str; 2] = ["atlas-hub", "adria_admin@atlas-hub.tail971f40.ts.net"];
+/// `known_hosts` guarda la clave del hub bajo el nombre LAN; se reutiliza al
+/// entrar por MagicDNS (mismo servidor) para no pedir aceptar la clave otra vez.
+const SSH_HOST_KEY_ALIAS: &str = "atlas-hub.local";
 const SSH_TIMEOUT: Duration = Duration::from_secs(25);
 
 #[derive(Debug, serde::Serialize)]
@@ -324,6 +327,8 @@ async fn run_set_curve_on(
         .arg("ConnectTimeout=8")
         .arg("-o")
         .arg("StrictHostKeyChecking=yes")
+        .arg("-o")
+        .arg(format!("HostKeyAlias={SSH_HOST_KEY_ALIAS}"))
         .arg(host)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -409,6 +414,8 @@ async fn run_restart_on(host: &str, key: &std::path::Path) -> Result<RestartResu
         .arg("ConnectTimeout=8")
         .arg("-o")
         .arg("StrictHostKeyChecking=yes")
+        .arg("-o")
+        .arg(format!("HostKeyAlias={SSH_HOST_KEY_ALIAS}"))
         .arg(host)
         .arg("panel-restart")
         .kill_on_drop(true);

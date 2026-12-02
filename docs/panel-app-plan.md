@@ -222,11 +222,13 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
 - **Rust (`restart_relay`)**: comando IPC sin parámetros. Valida que la clave
   exista (si falta, error explicativo), ejecuta `/usr/bin/ssh` con
   `-i <clave>`, `IdentitiesOnly=yes`, `BatchMode=yes`, `ConnectTimeout=8`,
-  `StrictHostKeyChecking=yes`, host `atlas-hub` (LAN) o, si la conexión falla
-  con código 255, `adria_admin@atlas-hub.tail971f40.ts.net` (Tailscale);
-  argumento inofensivo `panel-restart` y timeout global de 25 s. La curva del
-  ventilador prueba ambos hosts (es idempotente). Devuelve
-  `{ ok, state, output }`; `ok` es `state == "active"`.
+  `StrictHostKeyChecking=yes` y `HostKeyAlias=atlas-hub.local` (la clave del
+  hub vive en `known_hosts` bajo el nombre LAN; MagicDNS usa el mismo servidor),
+  host `atlas-hub` (LAN) o, si la conexión falla con código 255,
+  `adria_admin@atlas-hub.tail971f40.ts.net` (Tailscale); argumento inofensivo
+  `panel-restart` y timeout global de 25 s. La curva del ventilador prueba ambos
+  hosts (es idempotente). Devuelve `{ ok, state, output }`; `ok` es
+  `state == "active"`.
 - **UI (React)**: botón "Reiniciar relay" arriba a la derecha, visible solo
   dentro de Tauri (`IN_TAURI`), y `RestartCard` con dos pasos (Continuar → Sí,
   reiniciar). El menú de la barra activa "Reiniciar relay…", abre la ventana y
@@ -422,7 +424,8 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
   validados en React, otra vez en Rust (`set_fan_curve`) y otra en el helper
   (`atlas-set-curve`). Tras aplicar se refresca `/v1/thermal`.
 - Transporte: `api_get` para lecturas; SSH `-T` con `IdentitiesOnly=yes` y la
-  clave `thermal_ed25519` escribiendo el JSON por stdin.
+  clave `thermal_ed25519` escribiendo el JSON por stdin; mismo
+  `HostKeyAlias=atlas-hub.local` que el reinicio.
 - Verificación: `cargo test -p atlas-panel` (4 pasan, 2 ignoradas),
   `cargo fmt --check`, build del panel web y prueba real del helper (curva
   válida aplicada y curva inválida rechazada). En el panel web desplegado se
