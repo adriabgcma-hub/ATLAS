@@ -962,20 +962,22 @@ class Brain:
                 self._cal_cal_cache = (time.monotonic(), calendars)
             return calendars
 
-    def calendar_upcoming(self, days: int) -> list[dict]:
+    def calendar_upcoming(self, days: int,
+                          calendar_id: str | None = None) -> list[dict]:
         # Caché breve: una pregunta repetida no re-golpea iCloud.
+        key = (days, calendar_id)
         with self.lock:
-            cached = self._cal_cache.get(days)
+            cached = self._cal_cache.get(key)
             if cached and time.time() - cached[0] < 120:
                 return cached[1]
         try:
-            events = self._caldav_client().upcoming(days)
+            events = self._caldav_client().upcoming(days, calendar_id)
         except atlas_caldav.CalDAVError:
             with self.lock:
                 self._caldav = None
             raise
         with self.lock:
-            self._cal_cache[days] = (time.time(), events)
+            self._cal_cache[key] = (time.time(), events)
         return events
 
     # -- recepción -------------------------------------------------------
@@ -2638,8 +2640,9 @@ def make_handler(brain: Brain, networks, status: dict,
                 except ValueError:
                     self._json(400, {"ok": False, "error": "bad_days"})
                     return
+                calendar_id = query.get("calendar", [None])[0] or None
                 try:
-                    events = brain.calendar_upcoming(days)
+                    events = brain.calendar_upcoming(days, calendar_id)
                 except atlas_caldav.CalDAVError as exc:
                     if str(exc) == "no configurado":
                         self._json(501, {"ok": False, "error": "calendar_not_configured"})
