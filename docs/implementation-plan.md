@@ -231,6 +231,11 @@ de prueba autorizados por el usuario (2026-10-28).
       log. Probado en vivo (listar, mover, redimensionar, traer al frente desde otra
       app, ambigüedad y matriz de validación por mTLS). Commits `85c5b14`…`f31a76a`,
       relay desplegado y bundle instalado en `/Applications/Atlas.app`.
+      **2026-12-02 (`b3da1a1`):** la resolución de app pasa a ser laxa (acentos,
+      tokens y erratas leves, sin elegir con empate), se aceptan diálogos y
+      ventanas flotantes (`AXDialog`/`AXFloatingWindow`) y `move_window` admite
+      `place` (`left`/`right`/`center`/`maximize`) sobre el `visibleFrame` de la
+      pantalla que más solapa; `x`/`y` siguen disponibles.
 - [x] Terminal de consulta (2026-11-02/03, puerta 6, corte 1): protocolo v8 con
       **una sola** herramienta `hefesto_system` (`os`, `disk`, `uptime`, `memory`),
       sin tarjeta ni burbuja. El dispositivo solo elige entre adaptadores cerrados
