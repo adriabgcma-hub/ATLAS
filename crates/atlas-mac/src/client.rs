@@ -1,3 +1,4 @@
+use crate::runtime::Transport;
 use crate::wire::*;
 use crate::{Error, Result};
 use reqwest::blocking::{Client, RequestBuilder};
@@ -145,6 +146,56 @@ impl HefestoClient {
             .read_to_end(&mut body)
             .map_err(|_| Error::Transport)?;
         parse_response(success, &body)
+    }
+}
+
+/// Varios extremos mTLS del mismo journal (LAN y MagicDNS). Prueba en orden y
+/// solo cambia de extremo ante un fallo de red: si el servidor respondió,
+/// aunque rechace, no se reintenta por otra vía para no duplicar operaciones.
+pub struct HefestoClients {
+    clients: Vec<HefestoClient>,
+}
+
+impl HefestoClients {
+    pub fn new(clients: Vec<HefestoClient>) -> Option<Self> {
+        (!clients.is_empty()).then_some(Self { clients })
+    }
+
+    fn first_ok<T>(&self, mut call: impl FnMut(&HefestoClient) -> Result<T>) -> Result<T> {
+        for client in &self.clients {
+            match call(client) {
+                Ok(value) => return Ok(value),
+                Err(Error::Transport) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(Error::Transport)
+    }
+}
+
+impl Transport for HefestoClients {
+    fn register(&self, request: &RegisterRequest) -> Result<Status> {
+        self.first_ok(|client| client.register(request))
+    }
+
+    fn heartbeat(&self, request: &HeartbeatRequest) -> Result<Status> {
+        self.first_ok(|client| client.heartbeat(request))
+    }
+
+    fn control(&self, request: &ControlRequest) -> Result<Status> {
+        self.first_ok(|client| client.control(request))
+    }
+
+    fn next(&self, request: &NextRequest) -> Result<NextResponse> {
+        self.first_ok(|client| client.next(request))
+    }
+
+    fn result(&self, request: &ResultRequest) -> Result<ResultResponse> {
+        self.first_ok(|client| client.result(request))
+    }
+
+    fn status(&self) -> Result<Status> {
+        self.first_ok(HefestoClient::status)
     }
 }
 

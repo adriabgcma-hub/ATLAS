@@ -457,7 +457,13 @@ Credenciales del dispositivo: el entorno `ATLAS_HEFESTO_*` tiene prioridad; si
 falta, el bundle lee `~/Library/Application Support/com.atlas.next/hefesto/`
 (`ca.pem`, `device.pem`, `device-key.pem` con permisos 600, `device-id` y `url`
 opcional). Así el agente arranca al abrir la app sin variables ni lanzadores
-auxiliares; el webview nunca ve los ficheros.
+auxiliares; el webview nunca ve los ficheros. El journal se busca en orden: LAN
+(`https://atlas-hub.local:8767`) y, si el fallo es de red, MagicDNS
+(`https://atlas-hub.tail971f40.ts.net:8767`); `ATLAS_HEFESTO_URLS` (lista
+separada por comas) o `ATLAS_HEFESTO_URL`/fichero `url` (un solo extremo)
+mandan sobre esa lista. El certificado del servidor incluye ambos nombres, así
+que el mismo cliente sirve dentro y fuera de casa; un rechazo del servidor
+nunca se reintenta por la otra vía.
 
 `docs/implemented.md` mantiene implementaciones publicadas y sus commits exactos:
 no añadir un commit ficticio para cambios todavía locales. Registrar aquí pruebas y

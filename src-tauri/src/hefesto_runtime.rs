@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use atlas_mac::{Clock, HefestoClient, OpaqueId, Phase, Roots, Runtime, Snapshot};
+use atlas_mac::{Clock, HefestoClient, HefestoClients, OpaqueId, Phase, Roots, Runtime, Snapshot};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Cadencia del bucle: como mucho un viaje de red por vuelta.
@@ -15,6 +15,12 @@ const HEFESTO_TICK: Duration = Duration::from_millis(250);
 /// Menor que la lease (15 s): un cuelgue puntual no la agota.
 const HEFESTO_TIMEOUT: Duration = Duration::from_secs(5);
 const HEFESTO_DEFAULT_URL: &str = "https://atlas-hub.local:8767";
+/// Extremos del journal en orden: LAN y, fuera de casa, el nombre MagicDNS de
+/// Tailscale. La app no sabe en qué red está; el transporte prueba en orden.
+const HEFESTO_DEFAULT_URLS: [&str; 2] = [
+    HEFESTO_DEFAULT_URL,
+    "https://atlas-hub.tail971f40.ts.net:8767",
+];
 /// Suspensión pendiente de reactivación manual: mientras exista, abrir la app
 /// no vuelve a habilitar la ejecución por su cuenta.
 const HEFESTO_SUSPEND_MARKER: &str = "hefesto-suspended";
@@ -166,11 +172,35 @@ pub(crate) fn private_file(_path: &Path) -> bool {
     true
 }
 
+/// Extremos a probar: `ATLAS_HEFESTO_URLS` (lista separada por comas) manda;
+/// luego el `ATLAS_HEFESTO_URL`/fichero `url` de siempre (un solo extremo);
+/// si no hay nada, LAN y MagicDNS.
+fn hefesto_urls(env_urls: Option<&str>, single: Option<String>) -> Vec<String> {
+    if let Some(raw) = env_urls {
+        let urls: Vec<String> = raw
+            .split(',')
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if !urls.is_empty() {
+            return urls;
+        }
+    }
+    if let Some(single) = single {
+        return vec![single];
+    }
+    HEFESTO_DEFAULT_URLS
+        .iter()
+        .map(|url| (*url).to_owned())
+        .collect()
+}
+
 /// Credenciales por entorno o, si faltan, desde
 /// `~/Library/Application Support/<bundle>/hefesto/` (`ca.pem`, `device.pem`,
 /// `device-key.pem`, `device-id` y, opcional, `url`). Los ficheros viven fuera
 /// del repo; el entorno tiene prioridad para desarrollo y pruebas.
-fn hefesto_transport(app: &AppHandle) -> std::result::Result<(HefestoClient, OpaqueId), Snapshot> {
+fn hefesto_transport(app: &AppHandle) -> std::result::Result<(HefestoClients, OpaqueId), Snapshot> {
     let dir = app
         .path()
         .app_data_dir()
@@ -189,8 +219,9 @@ fn hefesto_transport(app: &AppHandle) -> std::result::Result<(HefestoClient, Opa
     if !private_file(Path::new(&key_path)) {
         return Err(Snapshot::failed("credentials_unreadable"));
     }
-    let url = value("ATLAS_HEFESTO_URL", HEFESTO_URL_FILE)
-        .unwrap_or_else(|| HEFESTO_DEFAULT_URL.to_string());
+    let single = value("ATLAS_HEFESTO_URL", HEFESTO_URL_FILE);
+    let env_urls = std::env::var("ATLAS_HEFESTO_URLS").ok();
+    let urls = hefesto_urls(env_urls.as_deref(), single);
     let read =
         |path: &str| std::fs::read(path).map_err(|_| Snapshot::failed("credentials_unreadable"));
     let ca = read(&ca_path)?;
@@ -201,9 +232,20 @@ fn hefesto_transport(app: &AppHandle) -> std::result::Result<(HefestoClient, Opa
     identity.push(b'\n');
     identity.extend_from_slice(&key);
     let device_id = OpaqueId::new(device_id).map_err(|error| Snapshot::failed(error.code()))?;
-    let client = HefestoClient::new(&url, &ca, &identity, HEFESTO_TIMEOUT)
-        .map_err(|error| Snapshot::failed(error.code()))?;
-    Ok((client, device_id))
+    let mut clients = Vec::new();
+    let mut first_error = None;
+    for url in &urls {
+        match HefestoClient::new(url, &ca, &identity, HEFESTO_TIMEOUT) {
+            Ok(client) => clients.push(client),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    let transport = HefestoClients::new(clients).ok_or_else(|| {
+        Snapshot::failed(first_error.map_or("invalid_credentials", |error| error.code()))
+    })?;
+    Ok((transport, device_id))
 }
 
 fn hefesto_clock(start: Instant) -> Option<Clock> {
@@ -215,7 +257,7 @@ fn hefesto_clock(start: Instant) -> Option<Clock> {
 }
 
 fn hefesto_loop(
-    mut runtime: Runtime<HefestoClient>,
+    mut runtime: Runtime<HefestoClients>,
     start: Instant,
     snapshot: Arc<Mutex<Snapshot>>,
     commands: Arc<Mutex<Option<mpsc::Sender<HefestoCommand>>>>,
@@ -325,7 +367,7 @@ pub(crate) fn hefesto_clear_suspended(path: Option<&Path>) {
 }
 
 fn hefesto_publish(
-    runtime: &Runtime<HefestoClient>,
+    runtime: &Runtime<HefestoClients>,
     shared: &Mutex<Snapshot>,
     app: &AppHandle,
     published: &mut Snapshot,
@@ -360,4 +402,40 @@ pub(crate) fn hefesto_resume(hefesto: State<'_, Hefesto>) {
 #[tauri::command]
 pub(crate) fn hefesto_abort(hefesto: State<'_, Hefesto>) {
     hefesto.send(HefestoCommand::Abort);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn por_defecto_prueba_lan_y_luego_magicdns() {
+        assert_eq!(
+            hefesto_urls(None, None),
+            vec![
+                "https://atlas-hub.local:8767".to_owned(),
+                "https://atlas-hub.tail971f40.ts.net:8767".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn la_lista_del_entorno_manda_y_limpia_huecos() {
+        assert_eq!(
+            hefesto_urls(
+                Some(" https://a:8767 , ,https://b:8767 "),
+                Some("https://c:8767".into())
+            ),
+            vec!["https://a:8767".to_owned(), "https://b:8767".to_owned()]
+        );
+        assert_eq!(hefesto_urls(Some(" , "), None).len(), 2);
+    }
+
+    #[test]
+    fn un_solo_extremo_se_respeta() {
+        assert_eq!(
+            hefesto_urls(None, Some("https://c:8767".into())),
+            vec!["https://c:8767".to_owned()]
+        );
+    }
 }

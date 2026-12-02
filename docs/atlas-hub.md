@@ -136,8 +136,10 @@ LAN y desde la tailnet.
 - **App principal y Hub Panel:** prueban el relay por orden LAN
   (`atlas-hub.local`) y MagicDNS (`atlas-hub.tail971f40.ts.net`); el reinicio
   SSH del panel cae al host de Tailscale si la conexión LAN falla. Hefesto
-  (8767) sigue usando el certificado del hub, que hoy no incluye el nombre
-  MagicDNS: usarlo fuera de casa exige regenerar la PKI con ese SAN.
+  (8767) hace lo mismo desde 2026-12-02: el cliente prueba ambos extremos y el
+  certificado del servidor incluye el nombre MagicDNS, así que el control del
+  Mac funciona fuera de casa con Tailscale activo (el 8767 sigue siendo mTLS y
+  `ufw` solo admite LAN y tailnet).
 
 ## 4. Usuarios, claves y permisos
 

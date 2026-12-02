@@ -16,7 +16,7 @@ pub mod wire;
 
 pub use apps::{handle_apps, AppBridge, AppRef, CloseOutcome};
 pub use capture::{handle_capture, CaptureBridge, CaptureFailure};
-pub use client::HefestoClient;
+pub use client::{HefestoClient, HefestoClients};
 pub use executor::{Clock, Executor, RegistrationAttempt, ResumeAttempt};
 pub use keyboard::{handle_keyboard, KeyboardBridge};
 pub use media::handle_media;
