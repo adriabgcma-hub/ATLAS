@@ -17,6 +17,15 @@ def vevent(uid, start):
             "END:VEVENT\nEND:VCALENDAR\n")
 
 
+def report_xml(ics):
+    return ('<?xml version="1.0"?>'
+            '<d:multistatus xmlns:d="DAV:" '
+            'xmlns:c="urn:ietf:params:xml:ns:caldav">'
+            "<d:response><d:propstat><d:prop>"
+            f"<c:calendar-data>{ics}</c:calendar-data>"
+            "</d:prop></d:propstat></d:response></d:multistatus>").encode()
+
+
 def tomorrow():
     moment = (datetime.datetime.now(datetime.timezone.utc)
               + datetime.timedelta(days=1))
@@ -43,7 +52,9 @@ class UpcomingTest(unittest.TestCase):
 
         def fake_call(url, method, body=None, depth=None, timeout=20,
                       retries=3):
-            calls.append(url)
+            calls.append((method, url))
+            if method == "REPORT":
+                raise CalDAVError("sin soporte")
             return propfind_xml(
                 ["/remote.php/dav/calendars/u/personal/e.ics"])
 
@@ -54,7 +65,29 @@ class UpcomingTest(unittest.TestCase):
 
         self.assertEqual([e["uid"] for e in events], ["e1"])
         self.assertEqual(events[0]["calendar"], "Personal")
-        self.assertFalse(any("trashbin" in url for url in calls))
+        self.assertFalse(any("trashbin" in url for _, url in calls))
+        self.assertIn(("REPORT", calls[0][1]), calls)
+
+    def test_report_path_avoids_get_per_event(self):
+        client = self.make_client()
+        client.calendars = [
+            {"id": "/remote.php/dav/calendars/u/personal/", "name": "Personal"},
+        ]
+        gets = []
+
+        def fake_call(url, method, body=None, depth=None, timeout=20,
+                      retries=3):
+            self.assertEqual(method, "REPORT")
+            self.assertIn("time-range", body)
+            return report_xml(vevent("r1", tomorrow()))
+
+        client._call = fake_call
+        client._call_get = lambda url, timeout=20: gets.append(url) or ""
+
+        events = client.upcoming(days=2)
+
+        self.assertEqual([e["uid"] for e in events], ["r1"])
+        self.assertEqual(gets, [])
 
     def test_zero_deadline_returns_empty_without_calls(self):
         client = self.make_client()
@@ -71,6 +104,8 @@ class UpcomingTest(unittest.TestCase):
 
         def fake_call(url, method, body=None, depth=None, timeout=20,
                       retries=3):
+            if method == "REPORT":
+                raise CalDAVError("sin soporte")
             return propfind_xml([
                 "/remote.php/dav/calendars/u/personal/ok.ics",
                 "/remote.php/dav/calendars/u/personal/bad.ics",

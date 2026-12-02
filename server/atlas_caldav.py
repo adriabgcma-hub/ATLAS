@@ -51,6 +51,7 @@ MAX_EVENTS_PER_CALENDAR = 50
 # cliente. Se acota cada petición y el total.
 UPCOMING_DEADLINE_S = 20.0
 FETCH_TIMEOUT_S = 6.0
+REPORT_TIMEOUT_S = 10.0
 
 USER_AGENT = "AtlasRelay/3"
 
@@ -159,6 +160,39 @@ class CalDAVClient:
         except Exception as exc:
             raise CalDAVError(f"red ({type(exc).__name__})") from exc
 
+    def _calendar_report(self, cal_url: str, start: str, end: str,
+                         timeout: float) -> list[dict]:
+        """Eventos de un calendario que solapan [start, end] en una petición.
+
+        El servidor filtra por rango y devuelve los cuerpos (calendar-data),
+        evitando el PROPFIND + GET por evento, muy lento en Nextcloud.
+        """
+        body = f"""<?xml version="1.0" encoding="utf-8" ?>
+        <C:calendar-query xmlns:D="DAV:" xmlns:C="{CALDAV.strip('{}')}">
+          <D:prop><D:getetag /><C:calendar-data /></D:prop>
+          <C:filter><C:comp-filter name="VCALENDAR">
+            <C:comp-filter name="VEVENT">
+              <C:time-range start="{start}" end="{end}" />
+            </C:comp-filter>
+          </C:comp-filter></C:filter>
+        </C:calendar-query>"""
+        listing = self._call(cal_url, "REPORT", body, depth="1",
+                             timeout=timeout, retries=1)
+        try:
+            tree = ET.fromstring(listing)
+        except ET.ParseError as exc:
+            raise CalDAVError("respuesta REPORT ilegible") from exc
+        events: list[dict] = []
+        for response in tree.findall(f"{DAV}response"):
+            data = response.findtext(f".//{CALDAV}calendar-data")
+            if not data:
+                continue
+            for block in split_vevents(data):
+                parsed = parse_vevent(block)
+                if parsed:
+                    events.append(parsed)
+        return events
+
     def discover(self) -> list[dict]:
         """Autentica y lista calendarios. Devuelve [{id, name}]."""
         # 1. Principal del usuario actual.
@@ -219,11 +253,12 @@ class CalDAVClient:
                  deadline_s: float = UPCOMING_DEADLINE_S) -> list[dict]:
         """Eventos desde ahora hasta `days` días.
 
-        Usa PROPFIND + GET en vez de REPORT: Apple limita las peticiones REPORT
-        con throttle (403), pero PROPFIND y GET funcionan sin restricción.
-        Las recurrencias no se expanden (se devuelve el evento base).
-        El recorrido tiene un presupuesto total (`deadline_s`): los calendarios
-        que no quepan se omiten en vez de colgar la petición HTTP.
+        Primero intenta un REPORT por calendario con `calendar-query` y
+        time-range (una petición, cuerpos incluidos). Si el servidor no lo
+        soporta, cae a PROPFIND + GET por evento. Las recurrencias no se
+        expanden (se devuelve el evento base). El recorrido tiene un
+        presupuesto total (`deadline_s`): los calendarios que no quepan se
+        omiten en vez de colgar la petición HTTP.
         """
         if not self.home_set:
             self.discover()
@@ -240,12 +275,27 @@ class CalDAVClient:
         def remaining() -> float:
             return deadline_s - (time.monotonic() - started)
 
+        start_str = now.strftime("%Y%m%dT%H%M%SZ")
+        end_str = end.strftime("%Y%m%dT%H%M%SZ")
         events = []
         for calendar in targets:
             if remaining() <= 1:
                 break
             cal_url = _absolute(self.base, calendar["id"])
-            # 1. PROPFIND para listar los .ics del calendario.
+            # 1. REPORT con time-range: una petición por calendario. El
+            #    PROPFIND + GET por evento multiplica la latencia (Nextcloud).
+            try:
+                reported = self._calendar_report(
+                    cal_url, start_str, end_str,
+                    timeout=max(1.0, min(REPORT_TIMEOUT_S, remaining())))
+            except CalDAVError:
+                reported = None
+            if reported is not None:
+                for parsed in reported:
+                    parsed["calendar"] = calendar["name"]
+                    events.append(parsed)
+                continue
+            # 2. Fallback PROPFIND + GET (servidores sin calendar-query).
             prop_body = """<?xml version="1.0" encoding="utf-8" ?>
             <D:propfind xmlns:D="DAV:"><D:prop><D:getetag /></D:prop></D:propfind>"""
             try:
@@ -293,9 +343,8 @@ class CalDAVClient:
                     if parsed:
                         parsed["calendar"] = calendar["name"]
                         events.append(parsed)
-        # Filtrar por rango de fechas (sin REPORT, el filtrado es client-side).
-        now_str = now.strftime("%Y%m%dT%H%M%SZ")
-        end_str = end.strftime("%Y%m%dT%H%M%SZ")
+        # Filtro final por fecha de inicio dentro del rango (misma semántica
+        # de siempre; el REPORT ya acota en el servidor).
         filtered = []
         for e in events:
             start = e.get("start", "")
@@ -304,7 +353,7 @@ class CalDAVClient:
             # Normalizar: si es solo fecha (sin T), añadir T000000Z
             if "T" not in start:
                 start += "T000000Z"
-            if start < now_str[:8] + "T000000Z":
+            if start < start_str[:8] + "T000000Z":
                 continue
             if start > end_str:
                 continue
