@@ -17,7 +17,7 @@ import urllib.error
 import urllib.parse
 import zoneinfo
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import xml.etree.ElementTree as ET
 
 DAV = "{DAV:}"
@@ -35,12 +35,22 @@ def _absolute(base: str, href: str) -> str:
     return base + href
 
 
+def _is_trashbin(calendar: dict) -> bool:
+    """El trashbin de Nextcloud se anuncia como calendario pero no es uno."""
+    return str(calendar.get("id", "")).rstrip("/").endswith("/trashbin")
+
+
 def caldav_base() -> str:
     """Base CalDAV: CALDAV_URL si está definida; iCloud por defecto."""
     return os.environ.get("CALDAV_URL", "").strip() or "https://caldav.icloud.com"
 
 
 MAX_EVENTS_PER_CALENDAR = 50
+# `upcoming` recorre calendarios con PROPFIND + GET por evento: sin presupuesto
+# global puede tardar minutos (p. ej. el trashbin de Nextcloud) y colgar al
+# cliente. Se acota cada petición y el total.
+UPCOMING_DEADLINE_S = 20.0
+FETCH_TIMEOUT_S = 6.0
 
 USER_AGENT = "AtlasRelay/3"
 
@@ -131,16 +141,18 @@ class CalDAVClient:
         self.calendars: list[dict] = []
 
     def _call(self, url: str, method: str, body: str | None = None,
-              depth: str | None = None) -> bytes:
-        return _request(url, method, self.username, self.password, body, depth)
+              depth: str | None = None, timeout: float = 20,
+              retries: int = 3) -> bytes:
+        return _request(url, method, self.username, self.password, body, depth,
+                        timeout=timeout, retries=retries)
 
-    def _call_get(self, url: str) -> str:
+    def _call_get(self, url: str, timeout: float = 20) -> str:
         """GET de un recurso (evento .ics). Devuelve el texto."""
         req = urllib.request.Request(url, method="GET")
         req.add_header("Authorization", _auth_header(self.username, self.password))
         req.add_header("User-Agent", USER_AGENT)
         try:
-            with urllib.request.urlopen(req, timeout=20) as response:
+            with urllib.request.urlopen(req, timeout=timeout) as response:
                 return response.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
             raise CalDAVError(f"http_{exc.code}") from exc
@@ -203,32 +215,44 @@ class CalDAVClient:
         self.calendars = calendars
         return calendars
 
-    def upcoming(self, days: int = 7, calendar_id: str | None = None) -> list[dict]:
+    def upcoming(self, days: int = 7, calendar_id: str | None = None,
+                 deadline_s: float = UPCOMING_DEADLINE_S) -> list[dict]:
         """Eventos desde ahora hasta `days` días.
 
         Usa PROPFIND + GET en vez de REPORT: Apple limita las peticiones REPORT
         con throttle (403), pero PROPFIND y GET funcionan sin restricción.
         Las recurrencias no se expanden (se devuelve el evento base).
+        El recorrido tiene un presupuesto total (`deadline_s`): los calendarios
+        que no quepan se omiten en vez de colgar la petición HTTP.
         """
         if not self.home_set:
             self.discover()
         now = datetime.datetime.now(datetime.timezone.utc)
         end = now + datetime.timedelta(days=max(1, min(days, 31)))
         if calendar_id is None:
-            targets = list(self.calendars)
+            targets = [c for c in self.calendars if not _is_trashbin(c)]
         else:
             targets = [c for c in self.calendars if c["id"] == calendar_id]
         if not targets:
             return []
-        cal_by_id = {c["id"].rstrip("/"): c["name"] for c in targets}
+        started = time.monotonic()
+
+        def remaining() -> float:
+            return deadline_s - (time.monotonic() - started)
+
         events = []
         for calendar in targets:
+            if remaining() <= 1:
+                break
             cal_url = _absolute(self.base, calendar["id"])
             # 1. PROPFIND para listar los .ics del calendario.
             prop_body = """<?xml version="1.0" encoding="utf-8" ?>
             <D:propfind xmlns:D="DAV:"><D:prop><D:getetag /></D:prop></D:propfind>"""
             try:
-                listing = self._call(cal_url, "PROPFIND", prop_body, depth="1")
+                listing = self._call(
+                    cal_url, "PROPFIND", prop_body, depth="1",
+                    timeout=max(1.0, min(FETCH_TIMEOUT_S, remaining())),
+                    retries=1)
             except CalDAVError:
                 continue
             try:
@@ -240,16 +264,27 @@ class CalDAVClient:
                          for r in tree.findall(f"{DAV}response")
                          if (r.findtext(f"{DAV}href") or "").endswith(".ics")]
             ics_hrefs = ics_hrefs[:MAX_EVENTS_PER_CALENDAR]
+            if not ics_hrefs:
+                continue
 
-            def _fetch_one(href):
-                event_url = _absolute(self.base, href)
-                try:
-                    return self._call_get(event_url)
-                except CalDAVError:
-                    return None
-
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                results = list(pool.map(_fetch_one, ics_hrefs))
+            pool = ThreadPoolExecutor(max_workers=8)
+            futures = [
+                pool.submit(self._call_get, _absolute(self.base, href),
+                            timeout=max(1.0, min(FETCH_TIMEOUT_S, remaining())))
+                for href in ics_hrefs
+            ]
+            results: list[str | None] = []
+            try:
+                for future in as_completed(futures, timeout=max(0.1, remaining())):
+                    try:
+                        results.append(future.result())
+                    except CalDAVError:
+                        results.append(None)
+            except TimeoutError:
+                pass
+            finally:
+                # No esperar a los que sigan vivos: su propio timeout los corta.
+                pool.shutdown(wait=False, cancel_futures=True)
             for ics_data in results:
                 if not ics_data:
                     continue
