@@ -4,6 +4,7 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
 import { invoke } from '@tauri-apps/api/core'
+import { externalUrl, openExternal } from './externalUrl'
 
 const BLOCK_TAGS = new Set([
   'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote',
@@ -107,10 +108,24 @@ function TableBlock({ node, children }: { node?: Element; children?: ReactNode }
 }
 
 /** HTML crudo desactivado (react-markdown lo escapa): el LLM no inyecta DOM.
- *  Enlaces en pestaña nueva y tablas con scroll horizontal en el panel. */
+ *  Enlaces en el navegador del sistema (el webview no abre pestañas propias)
+ *  y tablas con scroll horizontal en el panel. */
 const COMPONENTS: Components = {
   a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noreferrer noopener">
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer noopener"
+      onClick={(event) => {
+        event.preventDefault()
+        const url = externalUrl(href)
+        if (url) {
+          void openExternal(url).catch((error: unknown) => {
+            console.warn('No se pudo abrir el enlace', error)
+          })
+        }
+      }}
+    >
       {children}
     </a>
   ),

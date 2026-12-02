@@ -5,6 +5,7 @@ import { ATLAS_ORBIT_COLOR, HEFESTO_ORBIT_COLOR } from './orbitPlan'
 class FakeSink {
   spawned: OrbitLabel[] = []
   retired: number[] = []
+  retiredNow: number[] = []
   retiredAll = 0
   bursts = 0
   private nextId = 1
@@ -15,6 +16,9 @@ class FakeSink {
   }
   retireOrbit(id: number): void {
     this.retired.push(id)
+  }
+  retireOrbitNow(id: number): void {
+    this.retiredNow.push(id)
   }
   retireAll(): void {
     this.retiredAll += 1
@@ -57,11 +61,24 @@ describe('createPhaseOrbits', () => {
     const { sink, orbits } = setup()
     orbits.request('req-1', 'lee el archivo', 'local')
     orbits.apply('executing', 'req-1', 'hefesto_read_file')
-    expect(sink.retired).toEqual([1])
+    expect(sink.retiredNow).toEqual([1])
+    expect(sink.retired).toEqual([])
     expect(sink.spawned[1]).toMatchObject({
       title: 'Hefesto · Leyendo archivo',
       color: HEFESTO_ORBIT_COLOR,
     })
+  })
+
+  it('un cambio de fase no deja la órbita anterior 5 s más', () => {
+    const { sink, orbits } = setup()
+    orbits.apply('executing', 'req-1', 'calendar_read')
+    orbits.apply('executing', 'req-1', 'calendar_write')
+    expect(sink.retiredNow).toEqual([1])
+    expect(sink.retired).toEqual([])
+    expect(sink.spawned.map((o) => o.title)).toEqual([
+      'Atlas · Consultando calendario',
+      'Atlas · Editando calendario',
+    ])
   })
 
   it('responding sustituye la fase por la respuesta de Atlas en azul', () => {

@@ -5,6 +5,7 @@ import type {
   MessageAppended,
   SessionEvent,
   SessionState,
+  ToolResultEvent,
 } from '../types/contracts'
 import type { DeriveOrbStateArgs } from './orbState'
 
@@ -23,6 +24,8 @@ export interface ConversationState {
   lastError: string | null
   /** Confirmaciones pendientes de la UI (una por requestId). */
   confirmations: ConfirmationRequest[]
+  /** Tarjetas de herramientas del turno en curso (solo memoria). */
+  toolCards: ToolResultEvent[]
 }
 
 export const initialConversationState: ConversationState = {
@@ -32,6 +35,7 @@ export const initialConversationState: ConversationState = {
   pendingRequestIds: [],
   lastError: null,
   confirmations: [],
+  toolCards: [],
 }
 
 export type ConversationAction =
@@ -40,14 +44,21 @@ export type ConversationAction =
   | { type: 'conversation.error'; message: string; requestId?: string }
   | { type: 'conversation.hydrate'; session: ActiveSession }
   | { type: 'permission.confirmation_required'; event: ConfirmationRequest }
+  | { type: 'tool.result'; event: ToolResultEvent }
   | { type: 'permission.resolved'; requestId: string }
   | { type: 'conversation.reset' }
 
 /** Tope de mensajes en el frontal (el cerebro guarda 100; margen local). */
 const MAX_MESSAGES = 200
+/** Las tarjetas son efímeras: acotadas para una sesión larga. */
+const MAX_TOOL_CARDS = 50
 
 function messageKey(message: ChatMessage): string {
   return `${message.requestId}:${message.role}`
+}
+
+function toolCardKey(card: ToolResultEvent): string {
+  return `${card.requestId}:${card.toolId}:${card.summary}:${card.timestamp}`
 }
 
 /**
@@ -145,6 +156,20 @@ export function conversationReducer(
         ),
       }
     }
+    case 'tool.result': {
+      const base = ensureSession(state, action.event.sessionId)
+      if (base.toolCards.some((card) => toolCardKey(card) === toolCardKey(action.event))) {
+        return base
+      }
+      const toolCards = [...base.toolCards, action.event]
+      return {
+        ...base,
+        sessionId: action.event.sessionId,
+        toolCards: toolCards.length > MAX_TOOL_CARDS
+          ? toolCards.slice(-MAX_TOOL_CARDS)
+          : toolCards,
+      }
+    }
     case 'conversation.hydrate': {
       // Al reabrir, una operación a medias ya murió con el proceso anterior:
       // se conserva el historial pero el estado vuelve a reposo.
@@ -158,8 +183,11 @@ export function conversationReducer(
           : action.session.messages,
         pendingRequestIds: [],
         lastError: null,
-        // Las confirmaciones son en vivo: al recargar caducan solas.
+        // Las confirmaciones caducan en vivo; las tarjetas del turno se
+        // conservan al rehidratar la misma sesión (la rehidratación es
+        // periódica) y se limpian al cambiar de sesión.
         confirmations: [],
+        toolCards: sameSession ? state.toolCards : [],
       }
     }
     case 'conversation.reset': {

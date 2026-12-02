@@ -6,7 +6,7 @@ import {
   sessionStateToOrbInput,
   type ConversationState,
 } from './conversation'
-import type { MessageAppended, SessionEvent } from '../types/contracts'
+import type { MessageAppended, SessionEvent, ToolResultEvent } from '../types/contracts'
 import { deriveOrbState } from './orbState'
 
 function stateChanged(
@@ -31,6 +31,21 @@ function appended(role: 'user' | 'assistant', requestId = 'req-1'): MessageAppen
     role,
     content: 'hola',
     source: 'local',
+  }
+}
+
+function toolResult(
+  partial: Partial<ToolResultEvent> = {},
+): ToolResultEvent {
+  return {
+    type: 'tool.result',
+    requestId: 'req-1',
+    sessionId: 'ses-1',
+    timestamp: '2026-10-12T00:00:01.000Z',
+    toolId: 'calendar_write',
+    summary: 'Crear evento en Deberes',
+    status: 'succeeded',
+    ...partial,
   }
 }
 
@@ -59,6 +74,44 @@ describe('conversationReducer', () => {
       event: appended('assistant'),
     })
     expect(s3.messages).toHaveLength(2)
+  })
+
+  it('guarda tarjetas de herramientas y no duplica el mismo evento', () => {
+    const event = toolResult()
+    const s1 = conversationReducer(initialConversationState, {
+      type: 'tool.result',
+      event,
+    })
+    expect(s1.toolCards).toHaveLength(1)
+    const s2 = conversationReducer(s1, { type: 'tool.result', event })
+    expect(s2.toolCards).toHaveLength(1)
+    const s3 = conversationReducer(s2, {
+      type: 'tool.result',
+      event: toolResult({ toolId: 'hefesto_media', status: 'failed' }),
+    })
+    expect(s3.toolCards.map((card) => card.status)).toEqual(['succeeded', 'failed'])
+  })
+
+  it('una sesión nueva limpia las tarjetas y la rehidratación las conserva', () => {
+    const withCard = conversationReducer(initialConversationState, {
+      type: 'tool.result',
+      event: toolResult(),
+    })
+    const newSession = conversationReducer(withCard, {
+      type: 'tool.result',
+      event: toolResult({ sessionId: 'ses-2' }),
+    })
+    expect(newSession.toolCards).toHaveLength(1)
+    const same = conversationReducer(withCard, {
+      type: 'conversation.hydrate',
+      session: { sessionId: 'ses-1', state: 'idle', messages: [] },
+    })
+    expect(same.toolCards).toHaveLength(1)
+    const other = conversationReducer(withCard, {
+      type: 'conversation.hydrate',
+      session: { sessionId: 'ses-2', state: 'idle', messages: [] },
+    })
+    expect(other.toolCards).toEqual([])
   })
 
   it('conserva agent y taskId del continuador', () => {

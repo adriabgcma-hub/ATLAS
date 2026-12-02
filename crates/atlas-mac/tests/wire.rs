@@ -350,6 +350,17 @@ fn media_v7_aterriza_en_su_variante_sin_robar_teclado_ni_apps() {
         ToolArguments::Media(MediaPayload {
             action: MediaAction::VolumeUp,
             count: Some(3),
+            level: None,
+        })
+    );
+    let level: ToolArguments =
+        serde_json::from_str(r#"{"action":"volume_set","level":30}"#).unwrap();
+    assert_eq!(
+        level,
+        ToolArguments::Media(MediaPayload {
+            action: MediaAction::VolumeSet,
+            count: None,
+            level: Some(30),
         })
     );
     let typed: ToolArguments = serde_json::from_str(r#"{"action":"type","text":"hola"}"#).unwrap();

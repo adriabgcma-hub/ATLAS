@@ -173,9 +173,12 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
   `relay sin conexión` sin que la app muera; `cargo test -p atlas-panel`,
   `cargo fmt --check` y `cargo check -p atlas-panel`.
 - **Cliente HTTP solo HTTP:** `reqwest` se compila sin TLS
-  (`default-features = false, features = ["json"]`). `ATLAS_RELAY_URL` debe ser
-  `http://…` (por defecto `http://atlas-hub.local:8765`); una URL `https://`
-  fallaría al hacer la petición.
+  (`default-features = false, features = ["json"]`). Las URLs deben ser
+  `http://…`. Por defecto se prueban en orden
+  `http://atlas-hub.local:8765` (LAN) y
+  `http://atlas-hub.tail971f40.ts.net:8765` (MagicDNS de Tailscale, fuera de
+  casa); `ATLAS_RELAY_URLS` (lista separada por comas) y `ATLAS_RELAY_URL`
+  (una sola) las sustituyen. Una URL `https://` fallaría al hacer la petición.
 - **Reglas de uso/refresco:** documentadas en `AGENTS.md` § "App Hub Panel".
 
 ### F2 extra: autoarranque, instalación y bundle firmado
@@ -219,8 +222,10 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
 - **Rust (`restart_relay`)**: comando IPC sin parámetros. Valida que la clave
   exista (si falta, error explicativo), ejecuta `/usr/bin/ssh` con
   `-i <clave>`, `IdentitiesOnly=yes`, `BatchMode=yes`, `ConnectTimeout=8`,
-  `StrictHostKeyChecking=yes`, host fijo `atlas-hub`, argumento inofensivo
-  `panel-restart` y timeout global de 25 s. Devuelve
+  `StrictHostKeyChecking=yes`, host `atlas-hub` (LAN) o, si la conexión falla
+  con código 255, `adria_admin@atlas-hub.tail971f40.ts.net` (Tailscale);
+  argumento inofensivo `panel-restart` y timeout global de 25 s. La curva del
+  ventilador prueba ambos hosts (es idempotente). Devuelve
   `{ ok, state, output }`; `ok` es `state == "active"`.
 - **UI (React)**: botón "Reiniciar relay" arriba a la derecha, visible solo
   dentro de Tauri (`IN_TAURI`), y `RestartCard` con dos pasos (Continuar → Sí,

@@ -44,6 +44,17 @@ export interface MessageAppended extends Correlation {
   taskId?: string
 }
 
+export type ToolStatus = 'succeeded' | 'failed' | 'rejected' | 'cancelled'
+
+/** Evento `tool.result`: tarjeta de herramienta para el chat. No sustituye a
+ *  `tool.result` del catálogo teórico; solo transporta un resumen seguro. */
+export interface ToolResultEvent extends Correlation {
+  type: 'tool.result'
+  toolId: string
+  summary: string
+  status: ToolStatus
+}
+
 export interface AtlasError {
   code: string
   message: string

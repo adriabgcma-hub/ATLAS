@@ -157,9 +157,9 @@ solicitudes**. El servidor deriva identidad y permisos de la conexión TLS.
 | `hefesto.rename` | `hefesto_rename` | `{from, to}` | `{text}` resumen |
 | `hefesto.apps` | `hefesto_apps` (`requiresConfirmation: False`) | `{action, name?, bundleId?, query?}` | `{text}` resumen (`open`/`close`) o `{apps:[{name, bundleId, running}]}` (`list`) |
 | `hefesto.keyboard` | `hefesto_keyboard` (`requiresConfirmation: True`) | `{action, text?, combo?}` | `{text}` resumen |
-| `hefesto.media` | `hefesto_media` (`requiresConfirmation: True`) | `{action, count?}` | `{text}` resumen |
+| `hefesto.media` | `hefesto_media` (`requiresConfirmation: True`) | `{action, count?, level?}` | `{text}` resumen |
 | `hefesto.windows` | `hefesto_windows` (`requiresConfirmation: True`) | `{action, app?, title?, index?, x?, y?, width?, height?}` | `{text}` resumen o `{windows:[{app, title, x, y, width, height, focused, minimized}]}` (`list_windows`) |
-| `hefesto.system` | `hefesto_system` (`requiresConfirmation: False`) | `{action: os\|disk\|uptime\|memory}` | `{text}` con la salida acotada |
+| `hefesto.system` | `hefesto_system` (`requiresConfirmation: False`) | `{action: os\|disk\|uptime\|memory\|cpu\|battery\|network\|volumes\|processes}` | `{text}` con la salida acotada |
 | `hefesto.terminal` | `hefesto_terminal` (`requiresConfirmation: True`) | `{program, args}` | `{text}` con la salida acotada |
 | `hefesto.capture` | `hefesto_capture` (`requiresConfirmation: True`) | `{target: screen}` | `{text}` con el nombre del PNG y el texto reconocido |
 | `hefesto.file_info` | — (interna) | `{path}` | `{exists, size\|null, sha256\|null}` o `{text}` si rechaza |
@@ -237,20 +237,26 @@ superficie de consentimiento— lo mantiene, igual que el aviso de Telegram cuan
 petición llegó por ahí. Un reinicio con el tecleo en vuelo lo deja `unknown`, sin
 reentregarlo ni reejecutarlo.
 
-`media` controla volumen, brillo y reproducción con **teclas de sistema**, no con
-valores absolutos: `action` es uno de `volume_up`, `volume_down`, `mute`,
-`brightness_up`, `brightness_down`, `play_pause`, `next` y `previous`; `count`
-(1–10, por defecto 1) solo aplica a volumen y brillo y se rechaza en el resto.
-El dispositivo postea la tecla `NX_KEYTYPE_*` correspondiente (subtipo 8,
-`NX_KEYDOWN`/`NX_KEYUP`, flag de función) por el tap HID desde el hilo
-principal, repitiendo down+up `count` veces, con el mismo permiso de
-Accesibilidad y las mismas comprobaciones de entrada segura que el teclado
-(`hay un campo con entrada segura en primer plano; no pulso teclas del
-sistema`). No lee estado: un «Subido 2 pasos de volumen» confirma la pulsación,
-no un valor concreto. Resúmenes estables `Subido/Bajado {n} pasos de volumen`,
-`Subido/Bajado {n} paso(s) de brillo` y `Pulsada la tecla de …`, sin estado
-`failed`; un reinicio con la pulsación en vuelo la deja `unknown`, sin
-reentregarla. La tarjeta es siempre obligatoria y no hay burbuja violeta.
+`media` controla volumen, brillo y reproducción. El volumen y el silencio se
+leen y ajustan por **CoreAudio** (dispositivo de salida por defecto, elementos
+0/1/2), así que funcionan también con entrada segura y no dependen del tap HID:
+`volume_set` fija un nivel absoluto 0–100 (`level` obligatorio, `count`
+rechazado) y `volume_up`/`volume_down` (1–10 pasos, por defecto 1) aplican 1/16
+del rango por paso sobre el valor real; `mute` invierte el estado real. Si el
+dispositivo no expone audio o rechaza el ajuste, se cae a las teclas de sistema.
+Brillo y reproducción siguen usando teclas `NX_KEYTYPE_*`: `brightness_up`,
+`brightness_down`, `play_pause`, `next` y `previous` (aquí `count` solo aplica
+al brillo) postean la tecla por el tap HID desde el hilo principal, con el
+mismo permiso de Accesibilidad y las mismas comprobaciones de entrada segura
+que el teclado (`hay un campo con entrada segura en primer plano; no pulso
+teclas del sistema`). Resúmenes estables `Volumen al {n} %`,
+`Sonido silenciado/activado`, `Subido/Bajado {n} paso(s) de volumen` (solo en el
+fallback por teclas), `Subido/Bajado {n} paso(s) de brillo` y
+`Pulsada la tecla de …`, sin estado `failed`; un reinicio con la pulsación en
+vuelo la deja `unknown`, sin reentregarla. La tarjeta es siempre obligatoria y
+no hay burbuja violeta. El protocolo sigue en v9: el cambio es aditivo
+(`level` opcional y una acción nueva) y ambos extremos siguen rechazando
+versiones distintas de 9.
 
 `windows` lista y mueve, redimensiona o trae al frente ventanas estándar de apps
 regulares por Accessibility pública: `action` vale `list_windows`, `move_window`,
@@ -262,10 +268,14 @@ abre tarjeta (lectura) y cada efecto válido abre exactamente una; sin burbuja.
 Los títulos de ventana son datos del usuario y no se registran en el log del
 relay.
 
-`system` solo admite `action` `os`, `disk`, `uptime` o `memory`; no hay texto ni
-rutas del modelo. Cada acción ejecuta un binario fijo (`/usr/bin/sw_vers`,
-`/bin/df -kH /`, `/usr/bin/uptime`, `/usr/bin/vm_stat`) sin shell, con el entorno
-limpio, timeout de 2 s, grupo de procesos propio y salida de ≤16 KiB. El relay
+`system` solo admite `action` `os`, `disk`, `uptime`, `memory`, `cpu`,
+`battery`, `network`, `volumes` o `processes`; no hay texto ni rutas del
+modelo. Cada acción ejecuta un binario fijo (`/usr/bin/sw_vers`,
+`/bin/df -kH /`, `/usr/bin/uptime`, `/usr/bin/vm_stat`,
+`/usr/sbin/sysctl -n vm.loadavg hw.ncpu`, `/usr/bin/pmset -g batt`,
+`/usr/sbin/scutil --nwi`, `/bin/df -kH`, `/bin/ps -Ao pid,comm,pcpu,pmem -r`)
+sin shell, con el entorno limpio, timeout de 2 s (5 s en los lentos), grupo de
+procesos propio y salida de ≤16 KiB (`ps` se corta a 25 líneas). El relay
 expone `hefesto_system` con `requiresConfirmation: False`: es información del
 sistema trivial por adaptador, sin tarjeta y sin burbuja.
 

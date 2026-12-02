@@ -26,6 +26,17 @@ pub trait KeyboardBridge: Send + Sync {
     fn type_text(&self, text: &str) -> Result<(), String>;
     fn press(&self, modifiers: u8, keycode: u16) -> Result<(), String>;
     fn press_system(&self, key: u32, count: u8) -> Result<(), String>;
+    /// Volumen actual (0–100) y silencio leídos del dispositivo de salida.
+    /// `None` = CoreAudio no disponible: se usan las teclas de sistema.
+    fn audio_state(&self) -> Option<(u8, bool)> {
+        None
+    }
+    fn set_audio_volume(&self, _level: u8) -> Result<(), String> {
+        Err("audio no disponible".to_string())
+    }
+    fn set_audio_mute(&self, _muted: bool) -> Result<(), String> {
+        Err("audio no disponible".to_string())
+    }
 }
 
 pub fn validate_text(text: &str) -> Result<(), &'static str> {

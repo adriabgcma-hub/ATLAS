@@ -25,11 +25,12 @@ SWEEP_MIN_INTERVAL_S = 5.0
 _ID = re.compile(r"[A-Za-z0-9_-]{1,80}\Z", re.ASCII)
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
 _PREFIX = "/v1/hefesto/"
-_MEDIA_ACTIONS = ("volume_up", "volume_down", "mute", "brightness_up",
+_MEDIA_ACTIONS = ("volume_up", "volume_down", "volume_set", "mute", "brightness_up",
                   "brightness_down", "play_pause", "next", "previous")
 _MEDIA_COUNT_ACTIONS = ("volume_up", "volume_down", "brightness_up", "brightness_down")
 _WINDOW_ACTIONS = ("list_windows", "move_window", "resize_window", "focus_window")
-_SYSTEM_ACTIONS = ("os", "disk", "uptime", "memory")
+_SYSTEM_ACTIONS = ("os", "disk", "uptime", "memory", "cpu", "battery",
+                   "network", "volumes", "processes")
 _TERMINAL_ROOTS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
 _TERMINAL_ALLOWED = frozenset((
     "date", "echo", "hostname", "ps", "pwd", "sleep", "test", "df",
@@ -340,7 +341,7 @@ def _validate(method, path, raw):
                 except UnicodeError:
                     raise _Rejected("invalid_combo", 400) from None
         elif body["toolId"] == "hefesto.media":
-            if not set(args) <= {"action", "count"}:
+            if not set(args) <= {"action", "count", "level"}:
                 raise _Rejected("bad_argument", 400)
             action = args.get("action")
             if action not in _MEDIA_ACTIONS:
@@ -351,6 +352,14 @@ def _validate(method, path, raw):
                     raise _Rejected("bad_count", 400)
                 if action not in _MEDIA_COUNT_ACTIONS:
                     raise _Rejected("bad_count", 400)
+            if "level" in args:
+                level = args["level"]
+                if type(level) is not int or not 0 <= level <= 100:
+                    raise _Rejected("bad_level", 400)
+                if action != "volume_set":
+                    raise _Rejected("bad_level", 400)
+            elif action == "volume_set":
+                raise _Rejected("bad_level", 400)
         elif body["toolId"] == "hefesto.windows":
             action = args.get("action")
             if action not in _WINDOW_ACTIONS:

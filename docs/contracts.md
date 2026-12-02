@@ -56,6 +56,7 @@ fallan y el frontal se queda sin eventos en silencio. Los canales son por tanto:
 | `session.state_changed` | `session-state-changed` |
 | `conversation.message_appended` | `conversation-message-appended` |
 | `permission.confirmation_required` | `permission-confirmation-required` |
+| `tool.result` | `tool-result` |
 | `hefesto.state_changed` | `hefesto-state-changed` |
 
 El contrato sigue siendo el nombre con puntos: viaja dentro del payload como
@@ -109,6 +110,30 @@ type ToolResult = Correlation & {
 ```
 
 Los argumentos se validan contra `inputSchema` antes de ejecutar el adaptador. Los resultados externos se normalizan antes de devolverse al modelo.
+
+### Tarjeta de herramienta (`tool.result`)
+
+El cerebro publica un evento compacto cuando una herramienta hace algo que
+merece contarse en el chat: efectos (calendario, archivos, apps, teclado,
+multimedia, ventanas, terminal, captura, encargos) y cualquier error. Las
+lecturas triviales correctas (`calendar_read`, `hefesto_system`,
+`hefesto_list_dir`, `hefesto_read_file`) y los listados (`apps`/`windows`
+`list`) no dejan tarjeta.
+
+```ts
+type ToolResultCard = Correlation & {
+  type: 'tool.result'
+  toolId: string
+  summary: string // resumen seguro: sin rutas, contenido ni comandos
+  status: 'succeeded' | 'failed' | 'rejected' | 'cancelled'
+}
+```
+
+La tarjeta es **efímera**: viaja por `/v1/events` y por el canal Tauri
+`tool-result`; el frontal la conserva mientras dure la sesión y la descarta al
+cambiar de sesión o al reiniciar la app. `summary` nunca
+incluye rutas, texto tecleado, comandos ni títulos de ventana; el contenido
+completo sigue viviendo solo en el resultado que recibe el modelo.
 
 ## Confirmaciones
 
@@ -189,8 +214,8 @@ visibles y la interna `hefesto.file_info`):
 Music/Movies), `hefesto.write_file` (`{path, content, expectedHash|null}`),
 `hefesto.rename` (`{from, to}`), `hefesto.apps` (`{action, name?, bundleId?,
 query?}`), `hefesto.keyboard` (`{action, text?, combo?}`), `hefesto.media`
-(`{action, count?}`), `hefesto.windows` (`{action, app?, title?, index?, x?, y?,
-width?, height?}`) y la interna `hefesto.file_info` (`{path}`). El relay expone
+(`{action, count?, level?}`), `hefesto.windows` (`{action, app?, title?, index?,
+x?, y?, width?, height?}`) y la interna `hefesto.file_info` (`{path}`). El relay expone
 al modelo `hefesto_echo` (asíncrono), `hefesto_list_dir` y `hefesto_read_file`
 (lectura síncrona, con confirmación por operación), `hefesto_write_file`
 (`{path, content, mode}`) y `hefesto_rename`; `hefesto.file_info` no está en el
@@ -201,20 +226,31 @@ catálogo que viaja en cada petición. El teclado es `hefesto_keyboard` (`{actio
 text?, combo?}`), con `requiresConfirmation: True` y `planConfirmation: True`:
 cada invocación pasa por su tarjeta y no se abre ninguna confirmación genérica.
 
-`hefesto.media` (`{action, count?}`) controla volumen, brillo y reproducción con
-teclas de sistema (acción cerrada; `count` 1–10 solo para volumen y brillo). El
-relay expone `hefesto_media` con `requiresConfirmation: True` y
-`planConfirmation: True`: cada invocación válida abre una tarjeta y no hay
-burbuja.
+`hefesto.media` (`{action, count?, level?}`) controla volumen, silencio, brillo
+y reproducción. Volumen y silencio se leen y fijan por **CoreAudio** en el
+dispositivo de salida (funciona aunque haya un campo con entrada segura):
+`volume_set` fija un nivel absoluto, `volume_up`/`volume_down` aplican 1/16 del
+rango por paso sobre el valor real y `mute` invierte el estado real; si el
+dispositivo no expone audio o rechaza el ajuste, se cae a las teclas de
+sistema. Brillo y reproducción siguen usando teclas de sistema. Acciones:
+`volume_up`, `volume_down`, `volume_set` (con `level` 0–100 obligatorio),
+`mute`, `brightness_up`, `brightness_down`, `play_pause`, `next`, `previous`.
+`count` 1–10 solo aplica al volumen relativo y al brillo; `level` solo a
+`volume_set`. Resúmenes `Volumen al {n} %`, `Sonido silenciado/activado` y, en
+el fallback por teclas, `Subido/Bajado {n} paso(s) de volumen`. El relay expone
+`hefesto_media` con `requiresConfirmation: True` y `planConfirmation: True`:
+cada invocación válida abre una tarjeta y no hay burbuja. El protocolo sigue en
+v9: `level` y `volume_set` son aditivos y un journal o dispositivo antiguo los
+rechaza con error estable, sin afectar al resto de acciones.
 
 `hefesto.windows` (`{action, app?, title?, index?, x?, y?, width?, height?}`)
 lista y mueve, redimensiona o trae al frente ventanas estándar. El relay expone
 `hefesto_windows` con `requiresConfirmation: True` y `planConfirmation: True`:
 `list` no abre tarjeta y cada efecto válido abre exactamente una; sin burbuja.
 
-`hefesto.system` (`{action: os|disk|uptime|memory}`) ejecuta cuatro consultas de
-solo lectura por adaptadores fijos. El relay expone `hefesto_system` con
-`requiresConfirmation: False`: sin tarjeta y sin burbuja.
+`hefesto.system` (`{action: os|disk|uptime|memory|cpu|battery|network|volumes|processes}`)
+ejecuta consultas de solo lectura por adaptadores fijos. El relay expone
+`hefesto_system` con `requiresConfirmation: False`: sin tarjeta y sin burbuja.
 
 `hefesto.terminal` (`{program, args}`) ejecuta un binario de **consulta** del
 sistema con argv directo, sin shell: `program` es una ruta absoluta dentro de
@@ -261,9 +297,9 @@ Rutas del protocolo (cuerpo exacto, sin campos extra):
 | `hefesto.rename` | `{from, to}` | `{text}` resumen |
 | `hefesto.apps` | `{action, name?, bundleId?, query?}` | `{text}` resumen (`open`/`close`) o `{apps:[{name, bundleId, running}]}` (`list`) |
 | `hefesto.keyboard` | `{action, text?, combo?}` | `{text}` resumen |
-| `hefesto.media` | `{action, count?}` | `{text}` resumen |
+| `hefesto.media` | `{action, count?, level?}` | `{text}` resumen |
 | `hefesto.windows` | `{action, app?, title?, index?, x?, y?, width?, height?}` | `{text}` resumen o `WindowsOutput` (`list_windows`) |
-| `hefesto.system` | `{action: os\|disk\|uptime\|memory}` | `{text}` con la salida acotada |
+| `hefesto.system` | `{action: os\|disk\|uptime\|memory\|cpu\|battery\|network\|volumes\|processes}` | `{text}` con la salida acotada |
 | `hefesto.terminal` | `{program, args}` | `{text}` con la salida acotada |
 | `hefesto.capture` | `{target: screen}` | `{text}` con el nombre del PNG y el texto reconocido |
 | `hefesto.file_info` (interna) | `{path}` | `{exists, size, sha256}` o `{text}` si rechaza |
@@ -310,7 +346,11 @@ type WindowRecord = {
 type WindowsOutput = { windows: WindowRecord[] }
 
 /** Argumentos de `hefesto.system`: consulta cerrada del sistema. */
-type SystemPayload = { action: 'os' | 'disk' | 'uptime' | 'memory' }
+type SystemPayload = {
+  action:
+    | 'os' | 'disk' | 'uptime' | 'memory'
+    | 'cpu' | 'battery' | 'network' | 'volumes' | 'processes'
+}
 
 /** Argumentos de `hefesto.terminal`: binario absoluto y argv exacto, sin shell. */
 type TerminalPayload = { program: string; args: string[] }
@@ -516,8 +556,9 @@ cuando la petición llega por ahí, conserva el resumen de la tarjeta.
 ### Sistema
 
 `hefesto.system` recibe `{action}` con `action` obligatoria y solo `os`, `disk`,
-`uptime` o `memory`; cualquier otra clave se rechaza con `bad_argument` y una
-acción desconocida con `bad_action`. Es una consulta de solo lectura: no ejecuta
+`uptime`, `memory`, `cpu`, `battery`, `network`, `volumes` o `processes`;
+cualquier otra clave se rechaza con `bad_argument` y una acción desconocida con
+`bad_action`. Es una consulta de solo lectura: no ejecuta
 comandos del usuario ni acepta binarios, rutas ni argumentos libres. El relay la
 expone como `hefesto_system` (`{action}`, `action` requerida) con
 `requiresConfirmation: False`, sin tarjeta y sin burbuja; valida la acción y el
@@ -525,19 +566,26 @@ conjunto de claves antes de delegar, y devuelve el texto síncrono al modelo.
 
 En el dispositivo, cada acción tiene un adaptador fijo con binario y argumentos
 cerrados: `os` → `/usr/bin/sw_vers`; `disk` → `/bin/df -kH /`; `uptime` →
-`/usr/bin/uptime`; `memory` → `/usr/bin/vm_stat`. Se lanzan sin shell, con el
+`/usr/bin/uptime`; `memory` → `/usr/bin/vm_stat`; `cpu` →
+`/usr/sbin/sysctl -n vm.loadavg hw.ncpu`; `battery` → `/usr/bin/pmset -g batt`;
+`network` → `/usr/sbin/scutil --nwi`; `volumes` → `/bin/df -kH`;
+`processes` → `/bin/ps -Ao pid,comm,pcpu,pmem -r`. Se lanzan sin shell, con el
 entorno vacío salvo `LANG=C` y `LC_ALL=C`, `stdin` nulo, `stderr` descartado,
-directorio de trabajo `/`, grupo de procesos propio, timeout de 2 s y tope de
-16 KiB de salida (el exceso se corta y añade `… (recortado)`). Al agotarse el
+directorio de trabajo `/`, grupo de procesos propio, timeout de 2 s (5 s para
+`disk`, `battery`, `network`, `volumes` y `processes`) y tope de
+16 KiB de salida (el exceso se corta y añade `… (recortado)`). `processes` se
+recorta además a 25 líneas. Al agotarse el
 timeout se mata el grupo con `SIGKILL`; no queda ningún descendiente vivo.
 
 Salidas: `{text}` con un encabezado y la salida del binario —
-`Sistema:\n…`, `Disco:\n…`, `Tiempo encendido:\n…` o `Memoria:\n…`—. Una salida
+`Sistema:\n…`, `Disco:\n…`, `Tiempo encendido:\n…`, `Memoria:\n…`,
+`CPU y carga:\n…`, `Batería:\n…`, `Red:\n…`, `Volúmenes:\n…` o
+`Procesos:\n…`—. Una salida
 vacía devuelve `la consulta no devolvió datos`; un fallo de arranque o de
 ejecución se envuelve como `no se pudo consultar el sistema: …` (por ejemplo
-`la consulta no respondió a tiempo`). En el relay, antes de delegar, los textos
-estables son `acción inválida (os, disk, uptime o memory)` y
-`argumentos inválidos (solo action)`. El journal trata `hefesto.system` como
+`la consulta no respondió a tiempo (/bin/ps)`). En el relay, antes de delegar,
+los textos estables son `acción inválida (os, disk, uptime, memory, cpu,
+battery, network, volumes o processes)` y `argumentos inválidos (solo action)`. El journal trata `hefesto.system` como
 efecto sin contenido y un reinicio con la invocación en vuelo la deja `unknown`,
 sin reejecutarla. El log registra solo la acción en los argumentos y el
 resultado por longitud.

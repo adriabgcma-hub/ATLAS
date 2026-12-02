@@ -127,6 +127,12 @@ DENY_WORDS = {
 
 EDITABLE_DEFAULT = "Exámenes,Celebraciones,Horario,Deberes"
 
+# Consultas cerradas del dispositivo (hefesto.system).
+_SYSTEM_ACTIONS = ("os", "disk", "uptime", "memory", "cpu", "battery",
+                   "network", "volumes", "processes")
+_SYSTEM_ACTIONS_TEXT = ("os, disk, uptime, memory, cpu, battery, network, "
+                        "volumes o processes")
+
 # Comandos locales (sin Groq). Las claves van en minúsculas y sin parámetros.
 COMMAND_ALIASES = {
     "/clear": "clear", "/limpiar": "clear",
@@ -332,18 +338,23 @@ HEFESTO_MEDIA_TOOL = {
     "requiresConfirmation": True,
     # La tarjeta la abre _media después de validar; _handle_tool_call no abre otra.
     "planConfirmation": True,
-    "description": ("Sube o baja el volumen o el brillo, silencia y controla la reproducción "
-                    "del Mac con Hefesto usando las teclas de sistema. `count` (1–10) solo "
-                    "aplica a volumen y brillo (por defecto 1). Cada pulsación pide confirmación."),
+    "description": ("Controla el volumen (subir, bajar, fijar un nivel o silenciar), el "
+                    "brillo y la reproducción del Mac con Hefesto. El volumen y el silencio "
+                    "usan el dispositivo de salida real; brillo y reproducción, teclas de "
+                    "sistema. `count` (1–10) solo aplica a volumen relativo y brillo; "
+                    "`level` (0–100) solo a volume_set. Cada acción pide confirmación."),
     "schema": {
         "type": "object",
         "properties": {
             "action": {"type": "string",
-                       "enum": ["volume_up", "volume_down", "mute", "brightness_up",
-                                "brightness_down", "play_pause", "next", "previous"],
+                       "enum": ["volume_up", "volume_down", "volume_set", "mute",
+                                "brightness_up", "brightness_down", "play_pause",
+                                "next", "previous"],
                        "description": "acción multimedia"},
             "count": {"type": "integer", "minimum": 1, "maximum": 10,
-                      "description": "pulsaciones (solo volumen y brillo; por defecto 1)"},
+                      "description": "pulsaciones (solo volumen relativo y brillo; por defecto 1)"},
+            "level": {"type": "integer", "minimum": 0, "maximum": 100,
+                      "description": "nivel absoluto de volumen 0–100 (solo volume_set)"},
         },
         "required": ["action"],
     },
@@ -391,13 +402,16 @@ HEFESTO_SYSTEM_TOOL = {
     "risk": "external",
     # Información del sistema: trivial por adaptador, sin tarjeta ni burbuja.
     "requiresConfirmation": False,
-    "description": ("Consulta información de solo lectura del Mac con Hefesto: versión de "
-                    "macOS, espacio en disco, tiempo encendido o memoria. Usa adaptadores "
+    "description": ("Consulta información de solo lectura del Mac con Hefesto: "
+                    "os (versión de macOS), disk (espacio del volumen raíz), "
+                    "uptime, memory, cpu (carga y núcleos), battery, network "
+                    "(interfaz activa), volumes (todos los volúmenes) y "
+                    "processes (25 procesos con más CPU). Usa adaptadores "
                     "cerrados; no ejecuta comandos del usuario."),
     "schema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["os", "disk", "uptime", "memory"],
+            "action": {"type": "string", "enum": list(_SYSTEM_ACTIONS),
                        "description": "consulta de solo lectura"},
         },
         "required": ["action"],
@@ -459,7 +473,6 @@ HEFESTO_TOOLS = [HEFESTO_TOOL, HEFESTO_LIST_TOOL, HEFESTO_READ_TOOL,
 # distintos de hefesto.apps para que el enum untagged del dispositivo no confunda).
 _WINDOWS_WIRE = {"list": "list_windows", "move": "move_window",
                  "resize": "resize_window", "focus": "focus_window"}
-_SYSTEM_ACTIONS = ("os", "disk", "uptime", "memory")
 _TERMINAL_ROOTS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
 # Terminal de consulta: solo binarios fijos de lectura del sistema, nunca
 # intérpretes, lectores de archivos, red, persistencia ni configuración.
@@ -586,6 +599,106 @@ def tool_log_result(name: str, result: str) -> str:
             if name in ("hefesto_keyboard", "hefesto_windows", "hefesto_system",
                         "hefesto_terminal", "hefesto_capture")
             else result[:200])
+
+
+TOOL_FAILURE_PREFIXES = (
+    "herramienta desconocida", "llamada malformada", "delegación rechazada",
+    "Hefesto no está disponible", "calendario no disponible",
+    "calendario no editable", "calendario desconocido", "evento no encontrado",
+    "evento ilegible", "fecha inválida", "no se pudo", "no permitido",
+    "rechazad", "sin foco", "sin permiso", "no aplica", "count fuera",
+    "entrada segura", "no disponible",
+)
+
+
+def tool_result_status(result: str) -> str:
+    """Estado estable de la tarjeta: no se persiste ni se envía al modelo."""
+    text = str(result or "").strip()
+    if text.startswith(("cancelada", "caducada")):
+        return "cancelled"
+    if text.startswith("denegada"):
+        return "rejected"
+    if text.startswith(TOOL_FAILURE_PREFIXES):
+        return "failed"
+    return "succeeded"
+
+
+def should_show_tool_card(name: str, args: dict, status: str) -> bool:
+    """Solo tarjetas que aportan: efectos y errores, no lecturas triviales."""
+    if status != "succeeded":
+        return True
+    if name in ("calendar_read", "hefesto_system", "hefesto_list_dir",
+                "hefesto_read_file"):
+        return False
+    if name in ("hefesto_apps", "hefesto_windows") and args.get("action") == "list":
+        return False
+    return True
+
+
+def tool_card_summary(name: str, args: dict) -> str:
+    """Resumen seguro para el chat: sin rutas, contenido ni comandos."""
+    if name == "calendar_write":
+        action = {"create": "Crear evento", "update": "Modificar evento",
+                  "delete": "Borrar evento"}.get(str(args.get("action", "")),
+                                                 "Editar calendario")
+        calendar = str(args.get("calendar", "")).strip()
+        return f"{action} en {calendar}" if calendar else action
+    if name == "calendar_read":
+        return "Consultar calendario"
+    if name == "hefesto_write_file":
+        return "Escribir archivo"
+    if name == "hefesto_rename":
+        return "Mover archivo"
+    if name == "hefesto_echo":
+        return "Encargo a Hefesto"
+    if name == "hefesto_list_dir":
+        return "Listar carpeta"
+    if name == "hefesto_read_file":
+        return "Leer archivo"
+    if name == "hefesto_apps":
+        action = str(args.get("action", ""))
+        app = str(args.get("app", "")).strip()
+        if action == "open":
+            return f"Abrir {app}".strip()
+        if action == "close":
+            return f"Cerrar {app}".strip()
+        return "Listar apps"
+    if name == "hefesto_keyboard":
+        return ("Pulsar un atajo" if args.get("action") == "combo"
+                else "Teclear en la app en primer plano")
+    if name == "hefesto_media":
+        action = str(args.get("action", ""))
+        count = args.get("count", 1)
+        extra = f" ({count} pasos)" if type(count) is int and count > 1 else ""
+        labels = {
+            "volume_up": f"Subir el volumen{extra}",
+            "volume_down": f"Bajar el volumen{extra}",
+            "volume_set": f"Volumen al {args.get('level', '?')} %",
+            "mute": "Silenciar o reactivar el sonido",
+            "brightness_up": f"Subir el brillo{extra}",
+            "brightness_down": f"Bajar el brillo{extra}",
+            "play_pause": "Reproducir o pausar",
+            "next": "Pasar a la siguiente pista",
+            "previous": "Volver a la pista anterior",
+        }
+        return labels.get(action, "Multimedia")
+    if name == "hefesto_windows":
+        action = str(args.get("action", ""))
+        app = str(args.get("app", "")).strip() or "la app"
+        labels = {
+            "move": f"Mover la ventana de {app}",
+            "resize": f"Redimensionar la ventana de {app}",
+            "focus": f"Traer al frente la ventana de {app}",
+            "list": f"Listar ventanas de {app}",
+        }
+        return labels.get(action, f"Ventanas de {app}")
+    if name == "hefesto_system":
+        return "Consultar el sistema"
+    if name == "hefesto_terminal":
+        return "Ejecutar comando"
+    if name == "hefesto_capture":
+        return "Capturar pantalla y leer texto"
+    return "Herramienta"
 
 
 def _terminal_arguments(args: dict):
@@ -911,6 +1024,16 @@ class Brain:
             "source": source,
         })
 
+    def _push_tool_result(self, session_id: str, request_id: str, tool_id: str,
+                          summary: str, status: str) -> None:
+        """Tarjeta efímera para el chat: resumen seguro y estado, sin datos."""
+        self._push_event({
+            "kind": "tool", "type": "tool.result",
+            "requestId": request_id, "sessionId": session_id,
+            "timestamp": utc_now(), "toolId": tool_id,
+            "summary": summary[:160], "status": status,
+        })
+
     def events_since(self, cursor: int) -> list[dict]:
         with self.lock:
             return [e for e in self.events if e["seq"] > cursor]
@@ -963,19 +1086,26 @@ class Brain:
             return calendars
 
     def calendar_upcoming(self, days: int,
-                          calendar_id: str | None = None) -> list[dict]:
-        # Caché breve: una pregunta repetida no re-golpea iCloud.
-        key = (days, calendar_id)
+                          calendar_id: str | None = None,
+                          start: datetime | None = None,
+                          end: datetime | None = None) -> list[dict]:
+        # Caché de 5 min: una pregunta repetida no re-golpea el servidor.
+        key = (days, calendar_id, start.isoformat() if start else None,
+               end.isoformat() if end else None)
         with self.lock:
             cached = self._cal_cache.get(key)
-            if cached and time.time() - cached[0] < 120:
+            if cached and time.time() - cached[0] < 300:
                 return cached[1]
+        started = time.monotonic()
         try:
-            events = self._caldav_client().upcoming(days, calendar_id)
+            events = self._caldav_client().upcoming(days, calendar_id,
+                                                    start=start, end=end)
         except atlas_caldav.CalDAVError:
             with self.lock:
                 self._caldav = None
             raise
+        dlog(self, "CAL", f"upcoming days={days} events={len(events)} "
+                          f"ms={int((time.monotonic() - started) * 1000)}")
         with self.lock:
             self._cal_cache[key] = (time.time(), events)
         return events
@@ -1299,7 +1429,7 @@ class Brain:
                 if period == "next_week":
                     now = datetime.now(zoneinfo.ZoneInfo(tz_name))
                     start, end = week_bounds(now)
-                    events = self.calendar_upcoming(31)
+                    events = self.calendar_upcoming(7, start=start, end=end)
                     events = events_within(events, start, end, tz_name)
                 else:
                     days = max(1, min(int(args.get("days", 7)), 31))
@@ -1600,20 +1730,32 @@ class Brain:
     def _media(self, job: dict, args: dict) -> str:
         """Teclas de sistema (volumen, brillo, reproducción); siempre con tarjeta."""
         action = args.get("action")
-        if action not in ("volume_up", "volume_down", "mute", "brightness_up",
-                          "brightness_down", "play_pause", "next", "previous"):
-            return ("action inválida (volume_up, volume_down, mute, brightness_up, "
-                    "brightness_down, play_pause, next o previous)")
-        counted = action in ("volume_up", "volume_down", "brightness_up", "brightness_down")
-        if counted:
-            count = args.get("count", 1)
-            if type(count) is not int or not 1 <= count <= 10:
-                return "count fuera de rango (1–10)"
-            arguments = {"action": action, "count": count}
-        else:
+        if action not in ("volume_up", "volume_down", "volume_set", "mute",
+                          "brightness_up", "brightness_down", "play_pause",
+                          "next", "previous"):
+            return ("action inválida (volume_up, volume_down, volume_set, mute, "
+                    "brightness_up, brightness_down, play_pause, next o previous)")
+        if action == "volume_set":
+            level = args.get("level")
+            if type(level) is not int or not 0 <= level <= 100:
+                return "level fuera de rango (0–100)"
             if "count" in args:
                 return "count no aplica a esta acción"
-            arguments = {"action": action}
+            arguments = {"action": action, "level": level}
+        else:
+            if "level" in args:
+                return "level solo aplica a volume_set"
+            counted = action in ("volume_up", "volume_down",
+                                 "brightness_up", "brightness_down")
+            if counted:
+                count = args.get("count", 1)
+                if type(count) is not int or not 1 <= count <= 10:
+                    return "count fuera de rango (1–10)"
+                arguments = {"action": action, "count": count}
+            else:
+                if "count" in args:
+                    return "count no aplica a esta acción"
+                arguments = {"action": action}
         # El tiempo del usuario no consume el plazo de la operación.
         job["deadline"] = time.monotonic() + CONFIRM_TIMEOUT_S + 60
         summary = self._confirm_summary("hefesto_media", arguments)
@@ -1706,7 +1848,7 @@ class Brain:
         """Consulta del sistema: solo lectura, sin tarjeta ni burbuja."""
         action = args.get("action")
         if type(action) is not str or action not in _SYSTEM_ACTIONS:
-            return "acción inválida (os, disk, uptime o memory)"
+            return f"acción inválida ({_SYSTEM_ACTIONS_TEXT})"
         if set(args) != {"action"}:
             return "argumentos inválidos (solo action)"
         invocation_id, error = self._hefesto_submit(
@@ -2032,6 +2174,7 @@ class Brain:
             labels = {
                 "volume_up": f"Subir el volumen{extra}",
                 "volume_down": f"Bajar el volumen{extra}",
+                "volume_set": f"Poner el volumen al {args.get('level', '?')} %",
                 "mute": "Silenciar o reactivar el sonido",
                 "brightness_up": f"Subir el brillo{extra}",
                 "brightness_down": f"Bajar el brillo{extra}",
@@ -2296,6 +2439,8 @@ class Brain:
         if tool is None:
             return "herramienta desconocida"
         if job.get("request_id") in self.cancelled:
+            self._push_tool_result(job["session_id"], job["request_id"], name,
+                                   tool_card_summary(name, args), "cancelled")
             return "cancelada a mitad de turno"
         if tool["requiresConfirmation"] and not tool.get("planConfirmation"):
             # El tiempo del usuario no consume el plazo de la operación.
@@ -2303,11 +2448,20 @@ class Brain:
             decision = self.ask_confirmation(job["request_id"], job["session_id"],
                                              name, args, chat_id=job.get("chat_id"))
             if decision != "allow_once":
+                self._push_tool_result(
+                    job["session_id"], job["request_id"], name,
+                    tool_card_summary(name, args),
+                    "rejected" if decision == "deny" else "cancelled")
                 return ("denegada por el usuario"
                         if decision == "deny" else "caducada sin respuesta")
         # Fase visible del proceso: solo el toolId, nunca rutas ni contenido.
         self._push_state(job["session_id"], job["request_id"], "executing", name)
-        return self.execute_tool(name, args, job)
+        result = self.execute_tool(name, args, job)
+        status = tool_result_status(result)
+        if should_show_tool_card(name, args, status):
+            self._push_tool_result(job["session_id"], job["request_id"], name,
+                                   tool_card_summary(name, args), status)
+        return result
 
     def _process(self, job: dict) -> None:
         request_id = job["request_id"]

@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ChatMessage } from '../../types/contracts'
+import type { ChatMessage, ToolResultEvent, ToolStatus } from '../../types/contracts'
+import { buildConversationItems } from './conversationItems'
 import { MarkdownMessage } from './MarkdownMessage'
 
 const STREAM_CADENCE_MS = 33
 const STREAM_MS_PER_CHAR = 18
 const STREAM_MIN_MS = 400
 const STREAM_MAX_MS = 6000
+
+const TOOL_STATUS_LABEL: Record<ToolStatus, string> = {
+  succeeded: 'Hecho',
+  failed: 'Falló',
+  rejected: 'Denegado',
+  cancelled: 'Cancelado',
+}
 
 /**
  * Duración del efecto de escritura según la longitud: las respuestas cortas
@@ -16,13 +24,37 @@ function streamDuration(length: number): number {
   return Math.min(STREAM_MAX_MS, Math.max(STREAM_MIN_MS, length * STREAM_MS_PER_CHAR))
 }
 
+function ToolCard({ card }: { card: ToolResultEvent }) {
+  const hefesto = card.toolId.startsWith('hefesto_')
+  return (
+    <article
+      className={
+        `chat-tool chat-tool-${card.status}` + (hefesto ? ' chat-tool-hefesto' : '')
+      }
+    >
+      <span className="chat-tool-tag">{hefesto ? 'HEFESTO' : 'ATLAS'}</span>
+      <span className="chat-tool-title">{card.summary}</span>
+      <span className="chat-tool-status">{TOOL_STATUS_LABEL[card.status]}</span>
+    </article>
+  )
+}
+
+
+
 /**
  * Historial de la conversación (Fase 3).
  * Presenta mensajes de usuario y del LLM vengan del canal que vengan;
  * no decide nada: lee del reducer alimentado por eventos IPC.
  * Simula streaming: revela el último mensaje assistant progresivamente.
+ * Las tarjetas de herramientas se colocan antes de la respuesta del turno.
  */
-export function ConversationPanel({ messages }: { messages: ChatMessage[] }) {
+export function ConversationPanel({
+  messages,
+  toolCards,
+}: {
+  messages: ChatMessage[]
+  toolCards: ToolResultEvent[]
+}) {
   const listRef = useRef<HTMLDivElement>(null)
   const [revealed, setRevealed] = useState(0)
   const [lastId, setLastId] = useState('')
@@ -66,9 +98,11 @@ export function ConversationPanel({ messages }: { messages: ChatMessage[] }) {
   useEffect(() => {
     const list = listRef.current
     if (list) list.scrollTop = list.scrollHeight
-  }, [messages, revealed])
+  }, [messages, toolCards, revealed])
 
   if (messages.length === 0) return null
+
+  const items = buildConversationItems(messages, toolCards)
 
   return (
     <section
@@ -77,9 +111,13 @@ export function ConversationPanel({ messages }: { messages: ChatMessage[] }) {
       aria-live="polite"
     >
       <div ref={listRef} className="chat-panel-list">
-        {messages.map((message, i) => {
+        {items.map((item) => {
+          if (item.kind === 'tool') {
+            return <ToolCard key={item.key} card={item.card} />
+          }
+          const { message, index } = item
           const isLastAssistant =
-            i === messages.length - 1 && message.role === 'assistant'
+            index === messages.length - 1 && message.role === 'assistant'
           const showCursor = isLastAssistant && !done
           const text =
             isLastAssistant

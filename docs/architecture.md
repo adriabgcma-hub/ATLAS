@@ -106,7 +106,8 @@ ni ciclo de vida: si una app falla, la otra sigue.
   visible la app es `Regular` (Dock, Cmd+Tab, menú) y al cerrarla pasa a
   `Accessory`.
 - **Reinicio**: SSH con clave `ed25519` restringida a un comando forzado de
-  `systemctl restart atlas-relay`; doble confirmación en la UI.
+  `systemctl restart atlas-relay`; doble confirmación en la UI. Prueba primero
+  el host de la LAN y cae al nombre MagicDNS de Tailscale si no conecta.
 - **Aviso**: notificación macOS una vez por caída del relay.
 - **Red de seguridad**: el watchdog `atlas-health.timer` del servidor reinicia
   el relay aunque no haya nadie delante del Mac.

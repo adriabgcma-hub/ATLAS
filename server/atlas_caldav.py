@@ -46,12 +46,13 @@ def caldav_base() -> str:
 
 
 MAX_EVENTS_PER_CALENDAR = 50
-# `upcoming` recorre calendarios con PROPFIND + GET por evento: sin presupuesto
-# global puede tardar minutos (p. ej. el trashbin de Nextcloud) y colgar al
-# cliente. Se acota cada petición y el total.
+# `upcoming` consulta los calendarios en paralelo: sin presupuesto global
+# puede tardar minutos (p. ej. el trashbin de Nextcloud) y colgar al cliente.
+# Se acota cada petición, el total y cuántos REPORT van a la vez.
 UPCOMING_DEADLINE_S = 20.0
 FETCH_TIMEOUT_S = 6.0
 REPORT_TIMEOUT_S = 10.0
+REPORT_WORKERS = 4
 
 USER_AGENT = "AtlasRelay/3"
 
@@ -250,20 +251,25 @@ class CalDAVClient:
         return calendars
 
     def upcoming(self, days: int = 7, calendar_id: str | None = None,
-                 deadline_s: float = UPCOMING_DEADLINE_S) -> list[dict]:
-        """Eventos desde ahora hasta `days` días.
+                 deadline_s: float = UPCOMING_DEADLINE_S,
+                 start: datetime.datetime | None = None,
+                 end: datetime.datetime | None = None) -> list[dict]:
+        """Eventos desde `start` hasta `end` (o desde ahora hasta `days` días).
 
-        Primero intenta un REPORT por calendario con `calendar-query` y
-        time-range (una petición, cuerpos incluidos). Si el servidor no lo
-        soporta, cae a PROPFIND + GET por evento. Las recurrencias no se
-        expanden (se devuelve el evento base). El recorrido tiene un
-        presupuesto total (`deadline_s`): los calendarios que no quepan se
-        omiten en vez de colgar la petición HTTP.
+        Cada calendario se consulta con un REPORT con time-range; si el
+        servidor no lo soporta, cae a PROPFIND + GET por evento. Los REPORT se
+        lanzan en paralelo (acotado) para no sumar la latencia de todos los
+        calendarios. Las recurrencias no se expanden (se devuelve el evento
+        base). El presupuesto total (`deadline_s`) acota el recorrido.
         """
         if not self.home_set:
             self.discover()
-        now = datetime.datetime.now(datetime.timezone.utc)
-        end = now + datetime.timedelta(days=max(1, min(days, 31)))
+        if start is None or end is None:
+            now = datetime.datetime.now(datetime.timezone.utc)
+            start = now
+            end = now + datetime.timedelta(days=max(1, min(days, 31)))
+        start = start.astimezone(datetime.timezone.utc)
+        end = end.astimezone(datetime.timezone.utc)
         if calendar_id is None:
             targets = [c for c in self.calendars if not _is_trashbin(c)]
         else:
@@ -275,12 +281,15 @@ class CalDAVClient:
         def remaining() -> float:
             return deadline_s - (time.monotonic() - started)
 
-        start_str = now.strftime("%Y%m%dT%H%M%SZ")
+        if remaining() <= 1:
+            return []
+        start_str = start.strftime("%Y%m%dT%H%M%SZ")
         end_str = end.strftime("%Y%m%dT%H%M%SZ")
-        events = []
-        for calendar in targets:
+
+        def fetch(calendar: dict) -> list[dict]:
+            """REPORT con fallback por evento para un calendario."""
             if remaining() <= 1:
-                break
+                return []
             cal_url = _absolute(self.base, calendar["id"])
             # 1. REPORT con time-range: una petición por calendario. El
             #    PROPFIND + GET por evento multiplica la latencia (Nextcloud).
@@ -293,8 +302,7 @@ class CalDAVClient:
             if reported is not None:
                 for parsed in reported:
                     parsed["calendar"] = calendar["name"]
-                    events.append(parsed)
-                continue
+                return reported
             # 2. Fallback PROPFIND + GET (servidores sin calendar-query).
             prop_body = """<?xml version="1.0" encoding="utf-8" ?>
             <D:propfind xmlns:D="DAV:"><D:prop><D:getetag /></D:prop></D:propfind>"""
@@ -304,18 +312,17 @@ class CalDAVClient:
                     timeout=max(1.0, min(FETCH_TIMEOUT_S, remaining())),
                     retries=1)
             except CalDAVError:
-                continue
+                return []
             try:
                 tree = ET.fromstring(listing)
             except ET.ParseError:
-                continue
-            # 2. GET cada .ics y parsear VEVENT (concurrente, limitado).
+                return []
             ics_hrefs = [r.findtext(f"{DAV}href") or ""
                          for r in tree.findall(f"{DAV}response")
                          if (r.findtext(f"{DAV}href") or "").endswith(".ics")]
             ics_hrefs = ics_hrefs[:MAX_EVENTS_PER_CALENDAR]
             if not ics_hrefs:
-                continue
+                return []
 
             pool = ThreadPoolExecutor(max_workers=8)
             futures = [
@@ -335,6 +342,7 @@ class CalDAVClient:
             finally:
                 # No esperar a los que sigan vivos: su propio timeout los corta.
                 pool.shutdown(wait=False, cancel_futures=True)
+            events: list[dict] = []
             for ics_data in results:
                 if not ics_data:
                     continue
@@ -343,6 +351,21 @@ class CalDAVClient:
                     if parsed:
                         parsed["calendar"] = calendar["name"]
                         events.append(parsed)
+            return events
+
+        events: list[dict] = []
+        pool = ThreadPoolExecutor(max_workers=min(REPORT_WORKERS, len(targets)))
+        futures = [pool.submit(fetch, calendar) for calendar in targets]
+        try:
+            for future in as_completed(futures, timeout=max(0.1, remaining())):
+                try:
+                    events.extend(future.result())
+                except CalDAVError:
+                    continue
+        except TimeoutError:
+            pass
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
         # Filtro final por fecha de inicio dentro del rango (misma semántica
         # de siempre; el REPORT ya acota en el servidor).
         filtered = []

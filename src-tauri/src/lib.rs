@@ -26,6 +26,10 @@ mod hefesto_windows;
 #[cfg(target_os = "macos")]
 mod hefesto_system;
 
+/// Volumen y silencio por CoreAudio, solo en macOS.
+#[cfg(target_os = "macos")]
+mod hefesto_volume;
+
 /// Terminal general con argv y supervisión, solo en macOS.
 #[cfg(target_os = "macos")]
 mod hefesto_terminal;
@@ -42,14 +46,54 @@ mod hefesto_runtime;
 
 use hefesto_runtime::{hefesto_abort, hefesto_resume, hefesto_status, Hefesto};
 
-/// URL del cerebro en la red local. No es un secreto. Por nombre (.local):
-/// la IP del servidor puede cambiar, el nombre no.
-fn default_relay_url() -> String {
-    std::env::var("ATLAS_RELAY_URL").unwrap_or_else(|_| "http://atlas-hub.local:8765".to_string())
+/// URLs del cerebro, por nombre: la IP del servidor puede cambiar. La primera
+/// es la LAN (.local) y la segunda el nombre MagicDNS de Tailscale, para que
+/// la app funcione también fuera de casa.
+const DEFAULT_RELAY_URLS: [&str; 2] = [
+    "http://atlas-hub.local:8765",
+    "http://atlas-hub.tail971f40.ts.net:8765",
+];
+
+fn relay_urls() -> Vec<String> {
+    if let Ok(raw) = std::env::var("ATLAS_RELAY_URLS") {
+        let urls: Vec<String> = raw
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !urls.is_empty() {
+            return urls;
+        }
+    }
+    if let Ok(single) = std::env::var("ATLAS_RELAY_URL") {
+        return vec![single];
+    }
+    DEFAULT_RELAY_URLS
+        .iter()
+        .map(|url| url.to_string())
+        .collect()
+}
+
+/// Prueba las URLs en orden y devuelve el primer resultado correcto.
+fn try_urls<T>(
+    urls: &[String],
+    mut call: impl FnMut(&str) -> Result<T, AtlasError>,
+) -> Result<T, AtlasError> {
+    let mut last = None;
+    for url in urls {
+        match call(url) {
+            Ok(value) => return Ok(value),
+            Err(error) => last = Some(error),
+        }
+    }
+    Err(last.unwrap_or_else(|| {
+        AtlasError::new(codes::RELAY_UNREACHABLE, "No hay relay configurado.", true)
+    }))
 }
 
 struct CoreState {
-    relay_url: String,
+    relay_urls: Vec<String>,
     relay_cursor: Arc<Mutex<u64>>,
 }
 
@@ -71,6 +115,7 @@ fn parse_source(raw: Option<String>) -> Result<&'static str, AtlasError> {
 const EVENT_STATE: &str = "session-state-changed";
 const EVENT_MESSAGE: &str = "conversation-message-appended";
 const EVENT_CONFIRM: &str = "permission-confirmation-required";
+const EVENT_TOOL: &str = "tool-result";
 const EVENT_HEFESTO: &str = "hefesto-state-changed";
 
 fn emit_all(app: &AppHandle, events: &[atlas_core::OutEvent]) {
@@ -84,6 +129,9 @@ fn emit_all(app: &AppHandle, events: &[atlas_core::OutEvent]) {
             }
             atlas_core::OutEvent::Confirm(e) => {
                 let _ = app.emit(EVENT_CONFIRM, e);
+            }
+            atlas_core::OutEvent::Tool(e) => {
+                let _ = app.emit(EVENT_TOOL, e);
             }
         }
     }
@@ -145,12 +193,12 @@ struct ActiveSessionView {
 
 /// Drena los eventos nuevos del cerebro, actualiza el cursor y los emite.
 fn drain_blocking(
-    url: &str,
+    urls: &[String],
     cursor: &Arc<Mutex<u64>>,
     app: &AppHandle,
 ) -> Result<DrainResult, AtlasError> {
     let since = *cursor.lock().map_err(|_| poisoned())?;
-    let fetched = get_events(url, since, Duration::from_secs(3))?;
+    let fetched = try_urls(urls, |url| get_events(url, since, Duration::from_secs(3)))?;
     let max = fetched
         .items
         .iter()
@@ -180,15 +228,17 @@ async fn conversation_send(
     app: AppHandle,
 ) -> Result<SendResult, AtlasError> {
     let src = parse_source(source)?;
-    let url = state.relay_url.clone();
+    let urls = state.relay_urls.clone();
     let cursor = Arc::clone(&state.relay_cursor);
     run_blocking(move || {
-        let (request_id, session_id) = post_send(&url, &content, src, Duration::from_secs(10))?;
-        // Drenado inmediato: el input local se representa sin esperar al ciclo.
-        let _ = drain_blocking(&url, &cursor, &app);
-        Ok(SendResult {
-            request_id,
-            session_id,
+        try_urls(&urls, |url| {
+            let (request_id, session_id) = post_send(url, &content, src, Duration::from_secs(10))?;
+            // Drenado inmediato: el input local se representa sin esperar al ciclo.
+            let _ = drain_blocking(std::slice::from_ref(&url.to_string()), &cursor, &app);
+            Ok(SendResult {
+                request_id,
+                session_id,
+            })
         })
     })
     .await
@@ -201,12 +251,14 @@ async fn conversation_cancel(
     state: State<'_, CoreState>,
     app: AppHandle,
 ) -> Result<(), AtlasError> {
-    let url = state.relay_url.clone();
+    let urls = state.relay_urls.clone();
     let cursor = Arc::clone(&state.relay_cursor);
     run_blocking(move || {
-        post_cancel(&url, &request_id, Duration::from_secs(5))?;
-        let _ = drain_blocking(&url, &cursor, &app);
-        Ok(())
+        try_urls(&urls, |url| {
+            post_cancel(url, &request_id, Duration::from_secs(5))?;
+            let _ = drain_blocking(std::slice::from_ref(&url.to_string()), &cursor, &app);
+            Ok(())
+        })
     })
     .await
 }
@@ -226,19 +278,21 @@ async fn permission_respond(
             false,
         ));
     }
-    let url = state.relay_url.clone();
+    let urls = state.relay_urls.clone();
     run_blocking(move || {
-        atlas_core::post_confirm(&url, &request_id, &decision, Duration::from_secs(5))
+        try_urls(&urls, |url| {
+            atlas_core::post_confirm(url, &request_id, &decision, Duration::from_secs(5))
+        })
     })
     .await
 }
 /// Arranca el cursor en el borde vivo: lo ya mostrado no se re-juega.
 #[tauri::command]
 async fn session_get(state: State<'_, CoreState>) -> Result<Option<ActiveSessionView>, AtlasError> {
-    let url = state.relay_url.clone();
+    let urls = state.relay_urls.clone();
     let cursor = Arc::clone(&state.relay_cursor);
     run_blocking(move || {
-        let (snapshot, current) = get_session(&url, Duration::from_secs(5))?;
+        let (snapshot, current) = try_urls(&urls, |url| get_session(url, Duration::from_secs(5)))?;
         if let Ok(mut stored) = cursor.lock() {
             if current > *stored {
                 *stored = current;
@@ -272,9 +326,9 @@ async fn relay_drain(
     state: State<'_, CoreState>,
     app: AppHandle,
 ) -> Result<DrainResult, AtlasError> {
-    let url = state.relay_url.clone();
+    let urls = state.relay_urls.clone();
     let cursor = Arc::clone(&state.relay_cursor);
-    run_blocking(move || drain_blocking(&url, &cursor, &app)).await
+    run_blocking(move || drain_blocking(&urls, &cursor, &app)).await
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -299,7 +353,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(CoreState {
-            relay_url: default_relay_url(),
+            relay_urls: relay_urls(),
             relay_cursor: Arc::new(Mutex::new(0)),
         })
         .manage(Hefesto::new())
@@ -321,6 +375,7 @@ pub fn run() {
             table::table_payload,
             table::export_table_csv,
         ])
+        .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_shortcuts(["command+shift+a"])

@@ -360,6 +360,7 @@ pub struct KeyboardPayload {
 pub enum MediaAction {
     VolumeUp,
     VolumeDown,
+    VolumeSet,
     Mute,
     BrightnessUp,
     BrightnessDown,
@@ -374,6 +375,9 @@ pub struct MediaPayload {
     pub action: MediaAction,
     #[serde(default)]
     pub count: Option<u8>,
+    /// Nivel absoluto 0–100; solo para `volume_set`.
+    #[serde(default)]
+    pub level: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -431,6 +435,11 @@ pub enum SystemAction {
     Disk,
     Uptime,
     Memory,
+    Cpu,
+    Battery,
+    Network,
+    Volumes,
+    Processes,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

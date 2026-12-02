@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use super::contracts::{
     codes, Agent, AtlasError, ConfirmationRequest, Correlation, EventType, MessageAppended,
-    OutEvent, RiskLevel, Role, SessionEvent, SessionState, Source,
+    OutEvent, RiskLevel, Role, SessionEvent, SessionState, Source, ToolResultEvent, ToolStatus,
 };
 
 fn unreachable(message: &str) -> AtlasError {
@@ -195,6 +195,23 @@ fn convert(value: &serde_json::Value) -> Option<(u64, OutEvent)> {
                         .get("message")
                         .and_then(|field| field.as_str())
                         .map(|field| field.to_string()),
+                }),
+            ))
+        }
+        "tool" => {
+            let status: ToolStatus = serde_json::from_value(value.get("status")?.clone()).ok()?;
+            Some((
+                seq,
+                OutEvent::Tool(ToolResultEvent {
+                    correlation: Correlation {
+                        request_id: text_field(value, "requestId")?,
+                        session_id: text_field(value, "sessionId")?,
+                        timestamp: text_field(value, "timestamp")?,
+                    },
+                    kind: EventType::ToolResult,
+                    tool_id: text_field(value, "toolId")?,
+                    summary: text_field(value, "summary")?,
+                    status,
                 }),
             ))
         }
@@ -454,6 +471,29 @@ mod tests {
         assert_eq!((request_id.as_str(), session_id.as_str()), ("r", "s"));
         post_cancel(&url, "r", Duration::from_secs(5)).expect("cancel ok");
         assert!(post_confirm(&url, "r", "allow_once", Duration::from_secs(5)).expect("confirm ok"));
+    }
+
+    #[test]
+    fn tool_result_se_convierte() {
+        let url = fake_brain(vec![(
+            "/v1/events?since=0",
+            r#"{"events": [
+              {"seq": 1, "kind": "tool", "type": "tool.result",
+               "requestId": "r", "sessionId": "s", "timestamp": "t",
+               "toolId": "calendar_write", "summary": "Crear evento en Deberes",
+               "status": "succeeded"}
+            ]}"#,
+        )]);
+        let fetched = get_events(&url, 0, Duration::from_secs(5)).expect("fetch ok");
+        assert_eq!(fetched.items.len(), 1);
+        match &fetched.items[0].1 {
+            OutEvent::Tool(event) => {
+                assert_eq!(event.tool_id, "calendar_write");
+                assert_eq!(event.status, ToolStatus::Succeeded);
+                assert_eq!(event.summary, "Crear evento en Deberes");
+            }
+            other => panic!("se esperaba tool, llegó {other:?}"),
+        }
     }
 
     #[test]

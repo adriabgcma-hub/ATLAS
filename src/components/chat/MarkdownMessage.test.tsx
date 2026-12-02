@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { MarkdownMessage } from './MarkdownMessage'
+import { externalUrl } from './externalUrl'
 
 const cursor = '<span class="stream-cursor" aria-hidden="true"></span>'
 
@@ -49,5 +50,22 @@ describe('cursor de Markdown', () => {
     const html = render('| A | B |\n| - | - |\n| Uno | Dos |', false)
     expect(html).toContain('class="md-table-bar"')
     expect(html).not.toContain('<button')
+  })
+})
+
+describe('enlaces externos', () => {
+  it('acepta http y https normalizados', () => {
+    expect(externalUrl('https://example.com/a?b=1')).toBe('https://example.com/a?b=1')
+    expect(externalUrl('  http://example.com  ')).toBe('http://example.com/')
+  })
+
+  it('rechaza esquemas y rutas no navegables', () => {
+    expect(externalUrl()).toBeNull()
+    expect(externalUrl('')).toBeNull()
+    expect(externalUrl('/panel/')).toBeNull()
+    expect(externalUrl('mailto:hola@example.com')).toBeNull()
+    expect(externalUrl('javascript:alert(1)')).toBeNull()
+    expect(externalUrl('file:///etc/passwd')).toBeNull()
+    expect(externalUrl('ftp://example.com')).toBeNull()
   })
 })

@@ -280,10 +280,12 @@ desconocido devuelve lista vacía. CalDAV es Nextcloud (`CALDAV_URL`).
 
 Cada calendario se consulta con un `REPORT` `calendar-query` con
 `time-range` (una petición con los cuerpos incluidos); si el servidor no lo
-soporta se cae a PROPFIND + GET por evento. El `trashbin` se omite. El
-recorrido completo tiene un presupuesto de 20 s (los calendarios que no
-quepan se omiten) y el resultado se cachea 120 s por `(days, calendar)`. Las
-recurrencias no se expanden (evento base).
+soporta se cae a PROPFIND + GET por evento. Los REPORT de los calendarios se
+lanzan **en paralelo** (4 a la vez) para no sumar sus latencias. El `trashbin`
+se omite. El recorrido completo tiene un presupuesto de 20 s (los calendarios
+que no quepan se omiten) y el resultado se cachea 300 s por rango y calendario.
+La tool `calendar_read` con `period: next_week` pide exactamente de lunes a
+lunes en vez de 31 días. Las recurrencias no se expanden (evento base).
 
 ## Hefesto: listener mTLS separado (activo en atlas-hub, solo pruebas)
 

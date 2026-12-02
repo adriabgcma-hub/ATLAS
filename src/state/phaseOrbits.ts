@@ -12,6 +12,8 @@ export interface OrbitLabel {
 export interface PhaseOrbitSink {
   spawnOrbit(info?: OrbitLabel): number
   retireOrbit(id: number): void
+  /** Cambio de fase: la órbita anterior estalla ya, sin 5 s de solape. */
+  retireOrbitNow?: (id: number) => void
   retireAll(): void
   burstAll(): void
 }
@@ -41,8 +43,12 @@ export function createPhaseOrbits(sink: () => PhaseOrbitSink | null): PhaseOrbit
 
   const retireCurrent = (target: PhaseOrbitSink) => {
     if (!current) return
-    target.retireOrbit(current.id)
+    const id = current.id
     current = null
+    // En un cambio de fase no debe quedar la órbita anterior 5 s más: se
+    // solapaban varias y la fase viva dejaba de leerse.
+    if (target.retireOrbitNow) target.retireOrbitNow(id)
+    else target.retireOrbit(id)
   }
 
   const show = (target: PhaseOrbitSink, key: string, info: OrbitLabel) => {

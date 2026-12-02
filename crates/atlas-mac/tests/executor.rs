@@ -1090,7 +1090,11 @@ fn media_invocation(action: MediaAction, count: Option<u8>, inv_id: &str) -> Inv
     let mut inv = invocation();
     inv.invocation_id = id(inv_id);
     inv.tool_id = ToolId::Media;
-    inv.arguments = ToolArguments::Media(MediaPayload { action, count });
+    inv.arguments = ToolArguments::Media(MediaPayload {
+        action,
+        count,
+        level: None,
+    });
     inv
 }
 

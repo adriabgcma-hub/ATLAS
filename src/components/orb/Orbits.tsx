@@ -60,6 +60,8 @@ export interface OrbitPort {
   spawnOrbit: (info?: OrbitInfo) => number
   /** Retira una órbita concreta por su id (vive 5 s más y estalla). */
   retireOrbit: (id: number) => void
+  /** Retira de inmediato (estalla en el siguiente frame): cambios de fase. */
+  retireOrbitNow: (id: number) => void
   /** Las órbitas en vivo pasan a retiradas: viven 5 s más y terminan con
    *  una mini-explosión de su color. */
   retireAll: () => void
@@ -306,6 +308,16 @@ export function Orbits({ portRef }: { portRef?: RefObject<OrbitPort | null> }) {
       }
     }
 
+    const retireOrbitNow = (id: number) => {
+      const now = performance.now()
+      for (const o of orbits) {
+        if (o.id === id && o.retireAt === null) {
+          o.retireAt = now
+          break
+        }
+      }
+    }
+
     const retireAll = () => {
       const until = performance.now() + ORBIT_LINGER_MS
       for (const o of orbits) {
@@ -323,7 +335,7 @@ export function Orbits({ portRef }: { portRef?: RefObject<OrbitPort | null> }) {
     }
 
     if (portRef)
-      portRef.current = { spawnOrbit, retireOrbit, retireAll, burstAll }
+      portRef.current = { spawnOrbit, retireOrbit, retireOrbitNow, retireAll, burstAll }
 
     let lastFrame = -1
     // Histéresis de la mini-burbuja: `hoverRawId` es la órbita bajo el

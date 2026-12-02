@@ -27,6 +27,8 @@ import type {
   SessionEvent,
   SessionState,
   Source,
+  ToolResultEvent,
+  ToolStatus,
 } from './types/contracts'
 import './App.css'
 
@@ -43,6 +45,7 @@ const RELAY_DRAIN_MS = 1000
 const IPC_STATE = 'session-state-changed'
 const IPC_MESSAGE = 'conversation-message-appended'
 const IPC_CONFIRM = 'permission-confirmation-required'
+const IPC_TOOL = 'tool-result'
 const IPC_HEFESTO = 'hefesto-state-changed'
 
 /** true solo dentro del webview de Tauri (con `withGlobalTauri`). */
@@ -84,6 +87,7 @@ interface RelayEventRow {
   decision?: string
   toolId?: string
   summary?: string
+  status?: ToolStatus
   risk?: string
   expiresAt?: string
 }
@@ -240,6 +244,9 @@ export default function App() {
   // el drenado entrega varios estados en el mismo lote y el render solo vería
   // el último, así que la órbita se crea al procesar cada evento.
   const phaseOrbitsRef = useRef<PhaseOrbits | null>(null)
+  /** Las tarjetas son efímeras: el drenado inicial reemite la cola del relay,
+   *  así que se ignoran hasta que la primera hidratación fija el cursor. */
+  const toolCardsReadyRef = useRef(false)
   useEffect(() => {
     phaseOrbitsRef.current = createPhaseOrbits(() => orbitPortRef.current)
     return () => {
@@ -311,6 +318,29 @@ export default function App() {
               },
             })
             setChatExpanded(true)
+          } else if (
+            !isFirstSync &&
+            row.kind === 'tool' &&
+            typeof row.toolId === 'string' &&
+            typeof row.summary === 'string' &&
+            (row.status === 'succeeded' ||
+              row.status === 'failed' ||
+              row.status === 'rejected' ||
+              row.status === 'cancelled')
+          ) {
+            // Las tarjetas son en vivo: el historial no las conserva.
+            dispatch({
+              type: 'tool.result',
+              event: {
+                type: 'tool.result',
+                requestId: row.requestId,
+                sessionId: row.sessionId,
+                timestamp: row.timestamp,
+                toolId: row.toolId,
+                summary: row.summary,
+                status: row.status,
+              },
+            })
           } else if (
             row.kind === 'confirmation_resolved' &&
             typeof row.requestId === 'string'
@@ -455,6 +485,17 @@ export default function App() {
         .catch((error: unknown) => {
           console.warn('No se pudieron escuchar las confirmaciones', error)
         })
+      listen<ToolResultEvent>(IPC_TOOL, (event) => {
+        if (toolCardsReadyRef.current) {
+          dispatch({ type: 'tool.result', event: event.payload })
+        }
+      })
+        .then((unsub) => {
+          unsubs.push(unsub)
+        })
+        .catch((error: unknown) => {
+          console.warn('No se pudieron escuchar las herramientas', error)
+        })
       listen<HefestoEvent>(IPC_HEFESTO, (event) => {
         setHefesto(event.payload)
       })
@@ -492,6 +533,7 @@ export default function App() {
       const hydrateTauri = () => {
         invoke<ActiveSession | null>('session_get')
           .then((session) => {
+            toolCardsReadyRef.current = true
             if (!cancelled && session) {
               seedSeen(session.messages)
               dispatch({ type: 'conversation.hydrate', session })
@@ -675,7 +717,10 @@ export default function App() {
               />
             )}
             {conversation.messages.length > 0 && (
-              <ConversationPanel messages={conversation.messages} />
+              <ConversationPanel
+                messages={conversation.messages}
+                toolCards={conversation.toolCards}
+              />
             )}
           </>
         )}

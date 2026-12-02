@@ -32,9 +32,12 @@ use tauri::{
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_notification::NotificationExt;
 
-/// Base del relay en la LAN. No es un secreto. Por nombre (.local): la IP
-/// del servidor puede cambiar, el nombre no.
-const DEFAULT_RELAY_URL: &str = "http://atlas-hub.local:8765";
+/// Bases del relay por nombre (la IP del servidor puede cambiar): primero la
+/// LAN (.local) y después MagicDNS de Tailscale, para funcionar fuera de casa.
+const DEFAULT_RELAY_URLS: [&str; 2] = [
+    "http://atlas-hub.local:8765",
+    "http://atlas-hub.tail971f40.ts.net:8765",
+];
 
 const HEALTH_INTERVAL: Duration = Duration::from_secs(5);
 /// Aviso de caída: una notificación por caída, con este margen entre avisos
@@ -87,8 +90,30 @@ impl RelayStatus {
     }
 }
 
+fn relay_urls() -> Vec<String> {
+    if let Ok(raw) = std::env::var("ATLAS_RELAY_URLS") {
+        let urls: Vec<String> = raw
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !urls.is_empty() {
+            return urls;
+        }
+    }
+    if let Ok(single) = std::env::var("ATLAS_RELAY_URL") {
+        return vec![single];
+    }
+    DEFAULT_RELAY_URLS
+        .iter()
+        .map(|url| url.to_string())
+        .collect()
+}
+
+/// URL primaria para textos de la UI (menú y notificaciones).
 fn relay_url() -> String {
-    std::env::var("ATLAS_RELAY_URL").unwrap_or_else(|_| DEFAULT_RELAY_URL.to_string())
+    relay_urls().into_iter().next().unwrap_or_default()
 }
 
 fn client() -> Result<&'static reqwest::Client, String> {
@@ -135,18 +160,25 @@ async fn request(
     let path = validate_path(&path)?;
     #[cfg(debug_assertions)]
     eprintln!("Hub Panel → {method} {path}");
-    let url = format!("{}{}", relay_url(), path);
-    let mut req = client()?
-        .request(method, &url)
-        .header(reqwest::header::ACCEPT, "application/json");
-    if let Some(payload) = body {
-        req = req.json(&payload);
+    let mut res = None;
+    let mut last_error = String::from("sin conexión con el relay");
+    for base in relay_urls() {
+        let url = format!("{base}{path}");
+        let mut req = client()?
+            .request(method.clone(), &url)
+            .header(reqwest::header::ACCEPT, "application/json");
+        if let Some(payload) = &body {
+            req = req.json(payload);
+        }
+        match req.send().await {
+            Ok(response) => {
+                res = Some(response);
+                break;
+            }
+            Err(err) => last_error = format!("sin conexión con el relay: {err}"),
+        }
     }
-
-    let res = req
-        .send()
-        .await
-        .map_err(|err| format!("sin conexión con el relay: {err}"))?;
+    let res = res.ok_or(last_error)?;
     let status = res.status();
     let text = res
         .text()
@@ -172,9 +204,10 @@ async fn api_post(path: String, body: Value) -> Result<Value, String> {
     request(reqwest::Method::POST, path, Some(body)).await
 }
 
-/// Host SSH fijo del relay. El comando remoto real vive en `authorized_keys`
-/// (comando forzado); aquí no se acepta nada del webview.
-const PANEL_SSH_HOST: &str = "atlas-hub";
+/// Hosts SSH del relay, por orden: alias de la LAN y nombre MagicDNS. El
+/// comando remoto real vive en `authorized_keys` (comando forzado); aquí no se
+/// acepta nada del webview.
+const PANEL_SSH_HOSTS: [&str; 2] = ["atlas-hub", "adria_admin@atlas-hub.tail971f40.ts.net"];
 const SSH_TIMEOUT: Duration = Duration::from_secs(25);
 
 #[derive(Debug, serde::Serialize)]
@@ -263,7 +296,21 @@ async fn run_set_curve(key: &std::path::Path, curve: &FanCurve) -> Result<CurveR
             key.display()
         ));
     }
+    let mut last = String::new();
+    for host in PANEL_SSH_HOSTS {
+        match run_set_curve_on(host, key, curve).await {
+            Ok(result) => return Ok(result),
+            Err(err) => last = err,
+        }
+    }
+    Err(last)
+}
 
+async fn run_set_curve_on(
+    host: &str,
+    key: &std::path::Path,
+    curve: &FanCurve,
+) -> Result<CurveResult, String> {
     let mut command = tokio::process::Command::new("/usr/bin/ssh");
     command
         .arg("-T")
@@ -277,7 +324,7 @@ async fn run_set_curve(key: &std::path::Path, curve: &FanCurve) -> Result<CurveR
         .arg("ConnectTimeout=8")
         .arg("-o")
         .arg("StrictHostKeyChecking=yes")
-        .arg(PANEL_SSH_HOST)
+        .arg(host)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -333,7 +380,23 @@ async fn run_restart(key: &std::path::Path) -> Result<RestartResult, String> {
             key.display()
         ));
     }
+    let mut last = String::new();
+    for host in PANEL_SSH_HOSTS {
+        match run_restart_on(host, key).await {
+            Ok(result) => return Ok(result),
+            Err(err) => {
+                // Solo se prueba el siguiente host si falló la conexión.
+                if !err.contains("(código 255)") {
+                    return Err(err);
+                }
+                last = err;
+            }
+        }
+    }
+    Err(last)
+}
 
+async fn run_restart_on(host: &str, key: &std::path::Path) -> Result<RestartResult, String> {
     let mut command = tokio::process::Command::new("/usr/bin/ssh");
     command
         .arg("-i")
@@ -346,7 +409,7 @@ async fn run_restart(key: &std::path::Path) -> Result<RestartResult, String> {
         .arg("ConnectTimeout=8")
         .arg("-o")
         .arg("StrictHostKeyChecking=yes")
-        .arg(PANEL_SSH_HOST)
+        .arg(host)
         .arg("panel-restart")
         .kill_on_drop(true);
 
@@ -382,15 +445,21 @@ async fn fetch_health() -> RelayStatus {
     let Ok(http) = client() else {
         return RelayStatus::Down;
     };
-    let url = format!("{}/v1/health", relay_url());
-    let res = match http
-        .get(&url)
-        .header(reqwest::header::ACCEPT, "application/json")
-        .send()
-        .await
-    {
-        Ok(res) => res,
-        Err(_) => return RelayStatus::Down,
+    let mut res = None;
+    for base in relay_urls() {
+        let url = format!("{base}/v1/health");
+        if let Ok(response) = http
+            .get(&url)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await
+        {
+            res = Some(response);
+            break;
+        }
+    }
+    let Some(res) = res else {
+        return RelayStatus::Down;
     };
     if !res.status().is_success() {
         return RelayStatus::Degraded;

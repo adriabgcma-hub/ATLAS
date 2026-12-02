@@ -133,6 +133,11 @@ LAN y desde la tailnet.
   fuera → por el nombre MagicDNS del hub sobre la tailnet (`tailscale serve`
   publica 8080/8096 en HTTPS sobre el túnel). Si un servicio está caído,
   `tailscale serve` devuelve **502**.
+- **App principal y Hub Panel:** prueban el relay por orden LAN
+  (`atlas-hub.local`) y MagicDNS (`atlas-hub.tail971f40.ts.net`); el reinicio
+  SSH del panel cae al host de Tailscale si la conexión LAN falla. Hefesto
+  (8767) sigue usando el certificado del hub, que hoy no incluye el nombre
+  MagicDNS: usarlo fuera de casa exige regenerar la PKI con ese SAN.
 
 ## 4. Usuarios, claves y permisos
 

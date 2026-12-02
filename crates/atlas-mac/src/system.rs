@@ -24,6 +24,11 @@ pub fn heading(action: SystemAction) -> &'static str {
         SystemAction::Disk => "Disco",
         SystemAction::Uptime => "Tiempo encendido",
         SystemAction::Memory => "Memoria",
+        SystemAction::Cpu => "CPU y carga",
+        SystemAction::Battery => "Batería",
+        SystemAction::Network => "Red",
+        SystemAction::Volumes => "Volúmenes",
+        SystemAction::Processes => "Procesos",
     }
 }
 
@@ -88,6 +93,11 @@ mod tests {
             (SystemAction::Disk, "/ 100G 50G 50G", "Disco"),
             (SystemAction::Uptime, "up 3 days", "Tiempo encendido"),
             (SystemAction::Memory, "Pages free: 1000", "Memoria"),
+            (SystemAction::Cpu, "load averages: 1.2", "CPU y carga"),
+            (SystemAction::Battery, "Now charging", "Batería"),
+            (SystemAction::Network, "Network information", "Red"),
+            (SystemAction::Volumes, "/dev/disk3s1 100G", "Volúmenes"),
+            (SystemAction::Processes, "PID COMMAND", "Procesos"),
         ];
         for (action, raw, heading) in cases {
             let bridge = FakeBridge::new(Ok(raw.to_owned()));

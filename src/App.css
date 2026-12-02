@@ -503,6 +503,64 @@ select { font: inherit; }
   color: rgba(122, 180, 222, 0.6);
 }
 
+/* Tarjeta compacta de herramienta: qué hizo Atlas/Hefesto y cómo acabó. */
+.chat-tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  max-width: 88%;
+  padding: 6px 10px;
+  border: 1px solid rgba(63, 164, 255, 0.28);
+  border-radius: 8px;
+  background: rgba(10, 26, 40, 0.6);
+}
+
+.chat-tool-hefesto {
+  border-color: rgba(186, 124, 255, 0.35);
+  background: rgba(32, 16, 52, 0.5);
+}
+
+.chat-tool-tag {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  color: rgba(122, 180, 222, 0.7);
+}
+
+.chat-tool-hefesto .chat-tool-tag {
+  color: rgba(206, 166, 255, 0.8);
+}
+
+.chat-tool-title {
+  font-size: 12px;
+  line-height: 1.3;
+  color: #d8f6ff;
+  overflow-wrap: anywhere;
+}
+
+.chat-tool-status {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(122, 180, 222, 0.75);
+}
+
+.chat-tool-succeeded .chat-tool-status {
+  color: #7fe3b0;
+}
+
+.chat-tool-failed .chat-tool-status {
+  color: #ff9c9c;
+}
+
+.chat-tool-rejected .chat-tool-status,
+.chat-tool-cancelled .chat-tool-status {
+  color: #ffd28a;
+}
+
 .chat-msg-text {
   margin: 0;
   font-size: 13px;

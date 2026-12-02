@@ -61,6 +61,16 @@ pub enum Agent {
     Hefesto,
 }
 
+/// Resultado visible de una herramienta en el chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolStatus {
+    Succeeded,
+    Failed,
+    Rejected,
+    Cancelled,
+}
+
 /// Nivel de riesgo de una herramienta (ver `contracts.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -80,6 +90,8 @@ pub enum EventType {
     MessageAppended,
     #[serde(rename = "permission.confirmation_required")]
     PermissionConfirmationRequired,
+    #[serde(rename = "tool.result")]
+    ToolResult,
 }
 
 /// Identificadores de correlación. Se generan en el núcleo.
@@ -166,6 +178,20 @@ pub struct ConfirmationRequest {
     pub expires_at: String,
 }
 
+/// Evento `tool.result`: tarjeta compacta para el chat. El resumen nunca
+/// contiene rutas, contenido ni comandos.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ToolResultEvent {
+    #[serde(flatten)]
+    pub correlation: Correlation,
+    #[serde(rename = "type")]
+    pub kind: EventType,
+    #[serde(rename = "toolId")]
+    pub tool_id: String,
+    pub summary: String,
+    pub status: ToolStatus,
+}
+
 /// Evento listo para emitir por IPC, en orden.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
@@ -173,6 +199,7 @@ pub enum OutEvent {
     Session(SessionEvent),
     Message(MessageAppended),
     Confirm(ConfirmationRequest),
+    Tool(ToolResultEvent),
 }
 
 /// Error seguro para mostrar en el frontend.
@@ -213,6 +240,26 @@ mod tests {
         assert_eq!(json["state"], "thinking");
         assert_eq!(json["requestId"], "req-1");
         assert_eq!(json["sessionId"], "ses-1");
+    }
+
+    #[test]
+    fn tool_result_serializa_con_nombres_de_contrato() {
+        let event = ToolResultEvent {
+            correlation: Correlation {
+                request_id: "req-1".to_string(),
+                session_id: "ses-1".to_string(),
+                timestamp: "2026-12-02T00:00:00.000Z".to_string(),
+            },
+            kind: EventType::ToolResult,
+            tool_id: "calendar_write".to_string(),
+            summary: "Crear evento en Deberes".to_string(),
+            status: ToolStatus::Succeeded,
+        };
+        let json = serde_json::to_value(&event).expect("serializa");
+        assert_eq!(json["type"], "tool.result");
+        assert_eq!(json["toolId"], "calendar_write");
+        assert_eq!(json["status"], "succeeded");
+        assert_eq!(json["summary"], "Crear evento en Deberes");
     }
 
     #[test]

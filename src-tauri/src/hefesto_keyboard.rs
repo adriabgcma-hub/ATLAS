@@ -251,6 +251,18 @@ impl KeyboardBridge for CgKeyboard {
     fn press_system(&self, key: u32, count: u8) -> Result<(), String> {
         self.on_main(move || post_system_on_main(key, count))?
     }
+
+    fn audio_state(&self) -> Option<(u8, bool)> {
+        crate::hefesto_volume::state()
+    }
+
+    fn set_audio_volume(&self, level: u8) -> Result<(), String> {
+        crate::hefesto_volume::set_volume(level)
+    }
+
+    fn set_audio_mute(&self, muted: bool) -> Result<(), String> {
+        crate::hefesto_volume::set_mute(muted)
+    }
 }
 
 #[cfg(test)]

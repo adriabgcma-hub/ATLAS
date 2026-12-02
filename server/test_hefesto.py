@@ -1046,6 +1046,34 @@ class MediaJournalTests(JournalFixture, unittest.TestCase):
                    **self.media({"action": "mute", "text": "x"},
                                 submissionId="submission-mx", taskId="task-mx"))
 
+    def test_media_volume_set_acepta_nivel(self):
+        self.ready()
+        self.ok("submit", peer=CONTROLLER,
+                **self.media({"action": "volume_set", "level": 30},
+                             submissionId="submission-mv", taskId="task-mv"))
+        invocation = self.next()
+        self.assertEqual(invocation["arguments"], {"action": "volume_set", "level": 30})
+        result = self.ok("result", **self.result_fields(
+            invocation, output={"text": "Volumen al 30 %"}))
+        self.assertEqual(result["state"], "succeeded")
+
+    def test_media_level_invalido_o_fuera_de_lugar_se_rechaza(self):
+        self.ready()
+        cases = (({"action": "volume_set"}, "bad_level"),
+                 ({"action": "volume_set", "level": -1}, "bad_level"),
+                 ({"action": "volume_set", "level": 101}, "bad_level"),
+                 ({"action": "volume_set", "level": "30"}, "bad_level"),
+                 ({"action": "volume_set", "level": True}, "bad_level"),
+                 ({"action": "mute", "level": 30}, "bad_level"),
+                 ({"action": "volume_up", "level": 30}, "bad_level"),
+                 ({"action": "volume_set", "level": 30, "count": 1}, "bad_count"))
+        for index, (arguments, error) in enumerate(cases):
+            with self.subTest(arguments=arguments):
+                self.error(error, "submit", peer=CONTROLLER,
+                           **self.media(arguments,
+                                        submissionId=f"submission-ml-{index}",
+                                        taskId=f"task-ml-{index}"))
+
     def test_reinicio_pendiente_de_media_queda_unknown_y_no_reenvia(self):
         self.ready()
         ack = self.ok("submit", peer=CONTROLLER, **MEDIA)
@@ -1306,6 +1334,19 @@ class SystemJournalTests(JournalFixture, unittest.TestCase):
             with self.subTest(arguments=arguments):
                 self.error("bad_argument", "submit", peer=CONTROLLER,
                            **self.system(arguments))
+
+    def test_system_acepta_las_acciones_ampliadas(self):
+        self.ready()
+        for index, action in enumerate(("cpu", "battery", "network", "volumes", "processes")):
+            with self.subTest(action=action):
+                self.ok("submit", peer=CONTROLLER,
+                        **self.system({"action": action},
+                                      submissionId=f"submission-sys-{index}",
+                                      taskId=f"task-sys-{index}"))
+                invocation = self.next()
+                self.assertEqual(invocation["arguments"], {"action": action})
+                self.ok("result", **self.result_fields(
+                    invocation, output={"text": f"Salida {action}"}))
 
     def test_system_reinicio_pendiente_queda_unknown_y_no_reenvia(self):
         self.ready()

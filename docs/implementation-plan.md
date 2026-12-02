@@ -308,6 +308,50 @@ la captura real con TCC concedido quedó verificada el 2026-11-08.
   `~/Library/Application Support/com.atlas.next/hefesto/` (`ca.pem`, `device.pem`,
   `device-key.pem` 600, `device-id` y `url` opcional). Los ficheros viven fuera del repo.
 
+## Revisión de bugs y mejoras (2026-12-02)
+
+- [x] **Apertura de URL en el navegador**: `tauri-plugin-opener` en la app
+      principal con permiso limitado a `http/https`; los enlaces del chat se
+      abren fuera del webview (`http/https` únicamente; esquemas locales y
+      relativos se rechazan). Pruebas de `externalUrl` y suite frontend en
+      verde.
+- [x] **Órbita de fases clara y estable**: `calendar_read`/`calendar_write`
+      muestran «Atlas · Consultando/Editando calendario»; el resto usa un
+      nombre legible, nunca el id crudo. Un cambio de fase retira la órbita
+      anterior de inmediato (`retireOrbitNow`) en vez de dejarla 5 s en
+      solape. Pruebas de `orbitPlan` y `phaseOrbits`.
+- [x] **Tarjetas de herramientas en el chat**: contrato `tool.result` en
+      Python, Rust y TS (canal `tool-result`), resumen seguro, estado
+      `succeeded/failed/rejected/cancelled` y colocación antes de la respuesta
+      del turno. Solo se emiten para efectos y errores; no se persisten.
+      Pruebas Python (11), Rust de conversión y frontend del reducer y la
+      tarjeta.
+- [x] **Información del sistema ampliada**: `hefesto.system` acepta `cpu`,
+      `battery`, `network`, `volumes` y `processes` además de `os`, `disk`,
+      `uptime` y `memory`, con binario fijo por acción, timeouts de 2/5 s,
+      entorno limpio y salida acotada (25 líneas en `ps`). El journal y el
+      relay comparten la lista cerrada; errores con programa y código.
+- [x] **Volumen real y absoluto**: `hefesto.media` gana `volume_set` con
+      `level` 0–100; volumen y silencio se leen y ajustan por CoreAudio
+      (dispositivo de salida por defecto) incluso con entrada segura, con
+      fallback a las teclas del sistema. El journal valida `level`
+      (`bad_level`) y el schema del relay exige `level` solo en `volume_set`.
+      Protocolo v9 sin subir: cambio aditivo y ambos extremos siguen
+      rechazando versiones distintas de 9.
+- [x] **Latencia de calendario**: las consultas CalDAV piden por `REPORT` con
+      rango UTC exacto, en paralelo (4 hilos, deadline global de 20 s) y con
+      caché de 5 min por consulta/rango/calendario. `calendar_read`
+      (`next_week`) usa ese camino y registra milisegundos en el log.
+- [x] **Acceso remoto por Tailscale**: app y Hub Panel prueban primero LAN
+      (`atlas-hub.local`) y caen a MagicDNS
+      (`atlas-hub.tail971f40.ts.net`); el reinicio del panel reintenta por SSH
+      solo ante código 255. Se documenta que el certificado mTLS de Hefesto no
+      incluye el nombre MagicDNS (clave para ampliar el SAN).
+- [x] **Repositorio centralizado**: auditoría del árbol (195 archivos
+      versionados) sin reestructuración de riesgo; `docs/index.md` añade el
+      mapa del repositorio y distingue generados/ignorados de versionados
+      (`apps/panel/dist` se commitea a mano).
+
 ## Regla de avance
 
 Cada pieza se considera terminada cuando está implementada, probada, documentada

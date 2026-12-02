@@ -1007,10 +1007,13 @@ class MediaFlowTests(unittest.TestCase):
         self.assertTrue(tool["requiresConfirmation"])
         self.assertTrue(tool["planConfirmation"])
         self.assertEqual(tool["schema"]["properties"]["action"]["enum"],
-                         ["volume_up", "volume_down", "mute", "brightness_up",
-                          "brightness_down", "play_pause", "next", "previous"])
+                         ["volume_up", "volume_down", "volume_set", "mute",
+                          "brightness_up", "brightness_down", "play_pause",
+                          "next", "previous"])
         count = tool["schema"]["properties"]["count"]
         self.assertEqual((count["minimum"], count["maximum"]), (1, 10))
+        level = tool["schema"]["properties"]["level"]
+        self.assertEqual((level["minimum"], level["maximum"]), (0, 100))
 
     def test_volumen_pide_tarjeta_y_normaliza_count(self):
         self.journal.accept("inv-media")
@@ -1035,6 +1038,20 @@ class MediaFlowTests(unittest.TestCase):
         self.assertEqual(self.journal.submits[0]["arguments"],
                          {"action": "brightness_down", "count": 1})
 
+    def test_volumen_absoluto_lleva_level_y_no_count(self):
+        self.journal.accept("inv-media")
+        self.journal.outcomes["inv-media"] = {
+            "state": "succeeded", "output": {"text": "Volumen al 30 %"}}
+        with mock.patch.object(self.brain, "ask_confirmation",
+                               return_value="allow_once") as ask:
+            result = self.brain.execute_tool(
+                "hefesto_media", {"action": "volume_set", "level": 30}, JOB)
+        self.assertEqual(result, "Volumen al 30 %")
+        self.assertEqual(ask.call_args.kwargs["summary"],
+                         ("Poner el volumen al 30 %", "write"))
+        self.assertEqual(self.journal.submits[0]["arguments"],
+                         {"action": "volume_set", "level": 30})
+
     def test_mute_no_lleva_count(self):
         self.journal.accept("inv-media")
         self.journal.outcomes["inv-media"] = {
@@ -1048,8 +1065,8 @@ class MediaFlowTests(unittest.TestCase):
             result = self.brain.execute_tool("hefesto_media", {"action": "explode"}, JOB)
         self.assertEqual(
             result,
-            "action inválida (volume_up, volume_down, mute, brightness_up, "
-            "brightness_down, play_pause, next o previous)")
+            "action inválida (volume_up, volume_down, volume_set, mute, "
+            "brightness_up, brightness_down, play_pause, next o previous)")
         ask.assert_not_called()
         self.assertEqual(self.journal.submits, [])
 
@@ -1060,6 +1077,12 @@ class MediaFlowTests(unittest.TestCase):
             ({"action": "volume_up", "count": "2"}, "count fuera de rango (1–10)"),
             ({"action": "mute", "count": 1}, "count no aplica a esta acción"),
             ({"action": "next", "count": 2}, "count no aplica a esta acción"),
+            ({"action": "volume_set", "level": -1}, "level fuera de rango (0–100)"),
+            ({"action": "volume_set", "level": 101}, "level fuera de rango (0–100)"),
+            ({"action": "volume_set"}, "level fuera de rango (0–100)"),
+            ({"action": "volume_set", "level": 30, "count": 1},
+             "count no aplica a esta acción"),
+            ({"action": "volume_up", "level": 30}, "level solo aplica a volume_set"),
         )
         for args, expected in cases:
             with mock.patch.object(self.brain, "ask_confirmation") as ask:
@@ -1380,10 +1403,13 @@ class SystemFlowTests(unittest.TestCase):
         self.assertFalse(tool["requiresConfirmation"])
         self.assertNotIn("planConfirmation", tool)
         self.assertEqual(tool["schema"]["properties"]["action"]["enum"],
-                         ["os", "disk", "uptime", "memory"])
+                         ["os", "disk", "uptime", "memory", "cpu", "battery",
+                          "network", "volumes", "processes"])
 
     def test_consulta_delega_sin_tarjeta_y_devuelve_texto(self):
-        for index, action in enumerate(("os", "disk", "uptime", "memory")):
+        for index, action in enumerate(("os", "disk", "uptime", "memory", "cpu",
+                                        "battery", "network", "volumes",
+                                        "processes")):
             with self.subTest(action=action):
                 self.journal.accept(f"inv-sys-{index}")
                 self.journal.outcomes[f"inv-sys-{index}"] = {
@@ -1404,7 +1430,9 @@ class SystemFlowTests(unittest.TestCase):
                         mock.patch("atlas_relay.dlog"):
                     result = self.brain.execute_tool("hefesto_system", args, JOB)
                 self.assertEqual(
-                    result, "acción inválida (os, disk, uptime o memory)")
+                    result,
+                    "acción inválida (os, disk, uptime, memory, cpu, battery, "
+                    "network, volumes o processes)")
                 ask.assert_not_called()
         self.assertEqual(self.journal.submits, [])
 

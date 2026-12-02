@@ -14,6 +14,11 @@ export const ATLAS_ORBIT_COLOR = '#3FA4FF'
 /** Violeta de Hefesto (coincide con la etiqueta HEFESTO del chat). */
 export const HEFESTO_ORBIT_COLOR = '#A78BFA'
 
+const ATLAS_PHASES: Record<string, string> = {
+  calendar_read: 'Atlas · Consultando calendario',
+  calendar_write: 'Atlas · Editando calendario',
+}
+
 const HEFESTO_PHASES: Record<string, string> = {
   hefesto_read_file: 'Hefesto · Leyendo archivo',
   hefesto_list_dir: 'Hefesto · Listando carpeta',
@@ -40,11 +45,20 @@ export function planPhaseOrbit(state: SessionState, message?: string): PhaseOrbi
       return { key: 'executing', title: 'Herramienta', detail: '', color: ATLAS_ORBIT_COLOR }
     }
     const hefesto = HEFESTO_PHASES[message]
+    if (hefesto) {
+      return {
+        key: `executing:${message}`,
+        title: hefesto,
+        detail: '',
+        color: HEFESTO_ORBIT_COLOR,
+      }
+    }
+    const atlas = ATLAS_PHASES[message]
     return {
       key: `executing:${message}`,
-      title: hefesto ?? `Herramienta · ${message}`,
-      detail: '',
-      color: hefesto ? HEFESTO_ORBIT_COLOR : ATLAS_ORBIT_COLOR,
+      title: atlas ?? 'Atlas · Herramienta',
+      detail: atlas ? '' : message.replace(/[_-]+/g, ' '),
+      color: ATLAS_ORBIT_COLOR,
     }
   }
   if (state === 'responding') {

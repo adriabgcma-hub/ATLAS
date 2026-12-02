@@ -1,4 +1,5 @@
 import datetime
+import time
 import unittest
 
 from atlas_caldav import CalDAVClient, CalDAVError, _is_trashbin
@@ -88,6 +89,48 @@ class UpcomingTest(unittest.TestCase):
 
         self.assertEqual([e["uid"] for e in events], ["r1"])
         self.assertEqual(gets, [])
+
+    def test_los_calendarios_se_consultan_en_paralelo(self):
+        client = self.make_client()
+        client.calendars = [
+            {"id": "/remote.php/dav/calendars/u/a/", "name": "A"},
+            {"id": "/remote.php/dav/calendars/u/b/", "name": "B"},
+        ]
+
+        def fake_call(url, method, body=None, depth=None, timeout=20,
+                      retries=3):
+            time.sleep(0.2)
+            uid = "a-event" if "/a/" in url else "b-event"
+            return report_xml(vevent(uid, tomorrow()))
+
+        client._call = fake_call
+        started = time.monotonic()
+        events = client.upcoming(days=2)
+        elapsed = time.monotonic() - started
+
+        self.assertEqual(sorted(e["uid"] for e in events), ["a-event", "b-event"])
+        self.assertLess(elapsed, 0.36)
+
+    def test_rango_explicito_usa_las_fechas_pedidas(self):
+        client = self.make_client()
+        client.calendars = [
+            {"id": "/remote.php/dav/calendars/u/personal/", "name": "Personal"},
+        ]
+        bodies = []
+
+        def fake_call(url, method, body=None, depth=None, timeout=20,
+                      retries=3):
+            bodies.append(body)
+            return report_xml(vevent("r1", "20261210T100000Z"))
+
+        client._call = fake_call
+        start = datetime.datetime(2026, 12, 7, tzinfo=datetime.timezone.utc)
+        end = datetime.datetime(2026, 12, 14, tzinfo=datetime.timezone.utc)
+        client.upcoming(start=start, end=end)
+
+        self.assertTrue(bodies)
+        self.assertIn('start="20261207T000000Z"', bodies[0])
+        self.assertIn('end="20261214T000000Z"', bodies[0])
 
     def test_zero_deadline_returns_empty_without_calls(self):
         client = self.make_client()

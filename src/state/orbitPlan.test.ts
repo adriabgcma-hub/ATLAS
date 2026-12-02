@@ -90,12 +90,27 @@ describe('planPhaseOrbit', () => {
     })
   })
 
-  it('otras herramientas usan el nombre del catálogo en azul', () => {
+  it('las tools de calendario se leen como acciones de Atlas', () => {
+    expect(planPhaseOrbit('executing', 'calendar_read')).toEqual({
+      key: 'executing:calendar_read',
+      title: 'Atlas · Consultando calendario',
+      detail: '',
+      color: ATLAS_ORBIT_COLOR,
+    })
+    expect(planPhaseOrbit('executing', 'calendar_write')).toEqual({
+      key: 'executing:calendar_write',
+      title: 'Atlas · Editando calendario',
+      detail: '',
+      color: ATLAS_ORBIT_COLOR,
+    })
+  })
+
+  it('otras herramientas muestran un nombre legible en azul', () => {
     const plan = planPhaseOrbit('executing', 'calendar_create_event')
     expect(plan).toEqual({
       key: 'executing:calendar_create_event',
-      title: 'Herramienta · calendar_create_event',
-      detail: '',
+      title: 'Atlas · Herramienta',
+      detail: 'calendar create event',
       color: ATLAS_ORBIT_COLOR,
     })
   })
