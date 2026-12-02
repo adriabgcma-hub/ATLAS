@@ -8,7 +8,7 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 
 ### Revisión de bugs y mejoras: URLs, tarjetas, volumen, sistema, calendario y acceso remoto
 
-- **Commit:** `1273eea`
+- **Commits:** `1273eea`, `95546ef`
 - **Fecha:** `2026-12-02`
 - **Descripción:** tanda de siete mejoras pedidas por el usuario.
   **URLs:** `tauri-plugin-opener` abre enlaces `http/https` del chat fuera del
@@ -28,9 +28,16 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
   Panel prueban LAN y caen a MagicDNS; el reinicio SSH del panel reintenta solo
   ante código 255. **Repositorio:** auditoría sin reestructuración y mapa en
   `docs/index.md`. El protocolo sigue en v9 porque el cambio de media es
-  aditivo. Verificación: Rust 227 tests + 2 ignoradas, Python 337, frontend 71,
+  aditivo. El reinicio SSH del panel usa `HostKeyAlias=atlas-hub.local` para
+  reutilizar la clave de `known_hosts` al entrar por MagicDNS. Verificación:
+  Rust 227 tests (2 ignoradas), Python 337, frontend 71,
   `npm run build`/`lint`, clippy y fmt limpios. Relay desplegado y `/v1/health`
-  OK. La prueba visual en la app queda pendiente de la siguiente sesión.
+  OK. Bundles Atlas (`/Applications/Atlas.app`, también DMG) y Hub Panel
+  (`~/Applications/Hub Panel.app`) reconstruidos con Apple Development e
+  instalados con firma profunda válida. MagicDNS no se pudo probar desde el Mac
+  porque Tailscale está parado: hay que arrancarlo (permiso del usuario) y, para
+  Hefesto fuera de casa, ampliar el SAN del certificado. La prueba visual queda
+  pendiente de la siguiente sesión.
 - **Documentación relacionada:** `docs/contracts.md`, `docs/hefesto-plan.md`,
   `docs/relay-api.md`, `docs/panel-app-plan.md`, `docs/atlas-hub.md`,
   `docs/architecture.md`, `docs/index.md`, `docs/implementation-plan.md`.
