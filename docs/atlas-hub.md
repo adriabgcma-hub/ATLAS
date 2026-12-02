@@ -366,6 +366,9 @@ ssh -t adria_admin@atlas-hub 'sudo install -m 600 -o atlas -g atlas /tmp/atlas-e
    petición local de prueba.
 4. Si tocaste `PANEL_*`: re-probar el panel en LAN (las acciones siguen sin
    habilitarse sin polkit).
+5. Auditoría completa de solo lectura (desde el Mac):
+   `python3 server/audit_hub.py` — 39 comprobaciones de endpoints, contratos,
+   panel, CORS, térmica, recursos y fugas de secretos; no escribe nada.
 
 ### Watchdog del relay (`atlas-health.timer`)
 

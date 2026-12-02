@@ -529,7 +529,7 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 - **Commit:** `283160c`, `4d3dae9`, `11cf64c`, `f248113`
 - **Fecha:** `2026-11-30`
 - **Descripción:** auditoría completa a petición del usuario. **Herramienta nueva** `server/audit_hub.py`: auditor de solo lectura (endpoints, contratos de error, panel y assets, CORS, térmica, recursos, frescura y fugas de secretos) con resolución IPv4 primero y 21 pruebas propias. **Bug corregido:** `/v1/calendar/upcoming` se colgaba (>40 s) porque hacía un GET por evento contra Nextcloud y trataba `trashbin` como calendario; ahora usa `REPORT calendar-query` con `time-range` (fallback PROPFIND + GET), omite `trashbin`, limita cada petición y el total a 20 s y admite `?calendar=ID`; medido por calendario: 18–20 s → ~0,6 s y total 7 días 4,3 s (0,2 s con caché). **Docs:** corregidas frases obsoletas (Cmd+W, confirmación visual del panel, referencias a iCloud y a PROPFIND en `relay-api.md`) y documentado el socket de Cockpit. **Verificación:** 320 pruebas Python, 4 Rust (+2 ignoradas), 61 Vitest, `tsc`, lint, build, `bash -n` y auditoría en vivo 39 OK · 0 WARN · 0 FAIL.
-- **Documentación relacionada:** `docs/audit.md`, `docs/relay-api.md`, `docs/atlas-hub.md` §4/§6/§10.
+- **Documentación relacionada:** `docs/relay-api.md`, `docs/atlas-hub.md` §4/§6/§9/§10.
 
 ## Plantilla para futuras implementaciones
 
