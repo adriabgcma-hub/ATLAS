@@ -1172,6 +1172,29 @@ impl atlas_mac::windows::WindowBridge for FakeWindows {
         info.y = y;
         Ok(info)
     }
+    fn place(
+        &self,
+        _: &atlas_mac::windows::WindowTarget,
+        place: WindowPlace,
+    ) -> std::result::Result<atlas_mac::windows::WindowInfo, atlas_mac::windows::WindowFailure>
+    {
+        let mut info = two_windows().remove(0);
+        match place {
+            WindowPlace::Left => info.x = 0,
+            WindowPlace::Right => {
+                info.x = 960;
+                info.width = 960;
+            }
+            WindowPlace::Center => info.x = 560,
+            WindowPlace::Maximize => {
+                info.x = 0;
+                info.y = 25;
+                info.width = 1920;
+                info.height = 1030;
+            }
+        }
+        Ok(info)
+    }
     fn resize(
         &self,
         _: &atlas_mac::windows::WindowTarget,
@@ -1203,6 +1226,7 @@ fn windows_payload(action: WindowAction) -> WindowsPayload {
         y: None,
         width: None,
         height: None,
+        place: None,
     }
 }
 
@@ -1248,6 +1272,23 @@ fn windows_move_se_enruta_por_el_puente_inyectado() {
     assert_eq!(
         out.output.text_value(),
         Some("Ventana «Documento» de «TextEdit» movida a 10,20")
+    );
+}
+
+#[test]
+fn windows_move_place_se_enruta_por_el_puente_inyectado() {
+    let mut executor = windows_executor();
+    let payload = WindowsPayload {
+        app: Some("TextEdit".into()),
+        place: Some(WindowPlace::Right),
+        ..windows_payload(WindowAction::MoveWindow)
+    };
+    let out = executor
+        .execute(&windows_invocation(payload), at(3))
+        .unwrap();
+    assert_eq!(
+        out.output.text_value(),
+        Some("Ventana «Documento» de «TextEdit» a la derecha en 960,0 (960×600)")
     );
 }
 

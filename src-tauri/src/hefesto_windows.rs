@@ -22,9 +22,11 @@ use std::ffi::c_void;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use atlas_mac::apps::match_score;
 use atlas_mac::windows::{
     resolve_target, WindowBridge, WindowFailure, WindowInfo, WindowTarget, MAX_WINDOWS,
 };
+use atlas_mac::wire::WindowPlace;
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::boolean::CFBoolean;
@@ -310,9 +312,20 @@ fn ax_windows(element: AXUIElementRef) -> Result<Vec<CFType>, WindowFailure> {
         .collect())
 }
 
-fn is_standard_window(element: AXUIElementRef) -> bool {
-    ax_string(element, "AXRole").as_deref() == Some("AXWindow")
-        && ax_string(element, "AXSubrole").as_deref() == Some("AXStandardWindow")
+/// Peso de una ventana operable: 0 estándar, 1 diálogo o flotante, 2 sin
+/// subrol. Los elementos que no son `AXWindow` (el escritorio de Finder es un
+/// `AXScrollArea`) quedan fuera. Antes solo se aceptaba `AXStandardWindow` y
+/// Safari, con un diálogo abierto, aparecía como si no tuviera ventanas.
+fn window_rank(element: AXUIElementRef) -> Option<u8> {
+    if ax_string(element, "AXRole").as_deref() != Some("AXWindow") {
+        return None;
+    }
+    match ax_string(element, "AXSubrole").as_deref() {
+        Some("AXStandardWindow") => Some(0),
+        Some("AXDialog") | Some("AXFloatingWindow") | Some("AXSystemDialog") => Some(1),
+        None => Some(2),
+        Some(_) => None,
+    }
 }
 
 /// Datos públicos de una ventana estándar. Si la app no expone posición o
@@ -335,22 +348,26 @@ fn window_info(element: AXUIElementRef, app: &str) -> Option<WindowInfo> {
     })
 }
 
-/// Ventanas estándar con su índice dentro del array crudo, para poder operar
-/// sobre el mismo `AXUIElement` que se describió. Deja de leer atributos en
-/// cuanto ha recogido `limit` ventanas; los listados no necesitan más.
+/// Ventanas operables con su índice dentro del array crudo, para poder operar
+/// sobre el mismo `AXUIElement` que se describió. Las estándar van antes que
+/// diálogos y flotantes. Deja de leer atributos en cuanto ha recogido `limit`.
 fn standard_windows(windows: &[CFType], app: &str, limit: usize) -> Vec<(WindowInfo, usize)> {
-    let mut out = Vec::new();
+    let mut out: Vec<(WindowInfo, usize, u8)> = Vec::new();
     for (index, window) in windows.iter().enumerate() {
         if out.len() >= limit {
             break;
         }
-        if is_standard_window(window.as_CFTypeRef()) {
-            if let Some(info) = window_info(window.as_CFTypeRef(), app) {
-                out.push((info, index));
-            }
+        let Some(rank) = window_rank(window.as_CFTypeRef()) else {
+            continue;
+        };
+        if let Some(info) = window_info(window.as_CFTypeRef(), app) {
+            out.push((info, index, rank));
         }
     }
-    out
+    out.sort_by_key(|(_, index, rank)| (*rank, *index));
+    out.into_iter()
+        .map(|(info, index, _)| (info, index))
+        .collect()
 }
 
 fn to_i32(value: f64) -> i32 {
@@ -361,10 +378,12 @@ fn to_u32(value: f64) -> u32 {
     value.round().max(0.0) as u32
 }
 
-/// Busca la app regular por nombre o bundle id (sin distinguir mayúsculas).
-/// Solo desde el hilo principal: usa `NSWorkspace`.
+/// Busca la app regular por nombre o bundle id con coincidencia laxa (sin
+/// distinguir mayúsculas, acentos ni erratas leves). Solo desde el hilo
+/// principal: usa `NSWorkspace`.
 fn running_pid(app: &str) -> Result<(i32, String), WindowFailure> {
-    let wanted = app.to_lowercase();
+    let mut best: Option<(i32, String, u32)> = None;
+    let mut tied = false;
     for running in NSWorkspace::sharedWorkspace()
         .runningApplications()
         .to_vec()
@@ -374,18 +393,37 @@ fn running_pid(app: &str) -> Result<(i32, String), WindowFailure> {
         }
         let name = running.localizedName().map(|value| value.to_string());
         let bundle = running.bundleIdentifier().map(|value| value.to_string());
-        let matches = name
-            .as_deref()
-            .is_some_and(|name| name.to_lowercase() == wanted)
-            || bundle
-                .as_deref()
-                .is_some_and(|bundle| bundle.to_lowercase() == wanted);
-        if matches {
-            let display = name.or(bundle).unwrap_or_else(|| app.to_owned());
-            return Ok((running.processIdentifier(), display));
+        let mut score = name.as_deref().and_then(|name| match_score(name, app));
+        if let Some(bundle) = bundle.as_deref() {
+            if let Some(bundle_score) = match_score(bundle, app) {
+                score = Some(score.map_or(bundle_score, |current| current.min(bundle_score)));
+            }
+        }
+        let Some(score) = score else {
+            continue;
+        };
+        let display = name.or(bundle).unwrap_or_else(|| app.to_owned());
+        let pid = running.processIdentifier();
+        match &best {
+            None => {
+                best = Some((pid, display, score));
+                tied = false;
+            }
+            Some((_, _, current)) if score < *current => {
+                best = Some((pid, display, score));
+                tied = false;
+            }
+            Some((_, _, current)) if score == *current && score > 0 => tied = true,
+            _ => {}
         }
     }
-    Err(WindowFailure::Stable(format!("«{app}» no está abierta")))
+    if tied {
+        return Err(WindowFailure::Stable(format!(
+            "«{app}» coincide con varias apps; indique el nombre exacto"
+        )));
+    }
+    best.map(|(pid, name, _)| (pid, name))
+        .ok_or_else(|| WindowFailure::Stable(format!("«{app}» no está abierta")))
 }
 
 /// Rectángulo que une todas las pantallas en coordenadas AX (origen
@@ -438,6 +476,89 @@ fn clamp_position(x: i32, y: i32, bounds: Option<(f64, f64, f64, f64)>) -> (i32,
         f64::from(x).clamp(min_x, high_x).round() as i32,
         f64::from(y).clamp(min_y, high_y).round() as i32,
     )
+}
+
+/// Rectángulo AX (origen arriba-izquierda) de la pantalla visible con más
+/// solape con `rect`; si no hay solape, la de mayor área. Solo hilo principal.
+fn visible_bounds_for(rect: (f64, f64, f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    let mtm = MainThreadMarker::new()?;
+    let screens = NSScreen::screens(mtm).to_vec();
+    let main_height = screens.first()?.frame().size.height;
+    let mut best: Option<((f64, f64, f64, f64), f64)> = None;
+    for screen in &screens {
+        let visible = screen.visibleFrame();
+        let ax = (
+            visible.origin.x,
+            main_height - (visible.origin.y + visible.size.height),
+            visible.size.width,
+            visible.size.height,
+        );
+        let overlap = overlap_area(rect, ax);
+        if best.is_none_or(|(_, area)| overlap > area) {
+            best = Some((ax, overlap));
+        }
+    }
+    best.map(|(ax, _)| ax)
+}
+
+fn overlap_area(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> f64 {
+    let width = (a.0 + a.2).min(b.0 + b.2) - a.0.max(b.0);
+    let height = (a.1 + a.3).min(b.1 + b.3) - a.1.max(b.1);
+    if width > 0.0 && height > 0.0 {
+        width * height
+    } else {
+        0.0
+    }
+}
+
+/// Rectángulo resultante de colocar la ventana en la pantalla visible:
+/// izquierda y derecha ocupan media pantalla; centrar conserva el tamaño;
+/// maximizar llena el área visible (sin menú ni Dock).
+fn placed_rect(
+    window: &WindowInfo,
+    visible: (f64, f64, f64, f64),
+    place: WindowPlace,
+) -> (f64, f64, f64, f64) {
+    let (vx, vy, vw, vh) = visible;
+    let (width, height) = (f64::from(window.width), f64::from(window.height));
+    match place {
+        WindowPlace::Left => (vx, vy, vw / 2.0, vh),
+        WindowPlace::Right => (vx + vw / 2.0, vy, vw / 2.0, vh),
+        WindowPlace::Center => (
+            vx + (vw - width) / 2.0,
+            vy + (vh - height) / 2.0,
+            width,
+            height,
+        ),
+        WindowPlace::Maximize => (vx, vy, vw, vh),
+    }
+}
+
+fn place_on_main(target: &WindowTarget, place: WindowPlace) -> Result<WindowInfo, WindowFailure> {
+    let located = locate(target)?;
+    let current = &located.info;
+    let rect = (
+        f64::from(current.x),
+        f64::from(current.y),
+        f64::from(current.width),
+        f64::from(current.height),
+    );
+    let visible = visible_bounds_for(rect).unwrap_or(rect);
+    let (x, y, width, height) = placed_rect(current, visible, place);
+    let bounds = Some((
+        visible.0,
+        visible.1,
+        visible.0 + visible.2,
+        visible.1 + visible.3,
+    ));
+    let (x, y) = clamp_position(to_i32(x), to_i32(y), bounds);
+    set_size(
+        located.element.as_CFTypeRef(),
+        to_u32(width),
+        to_u32(height),
+    )?;
+    set_point(located.element.as_CFTypeRef(), x, y)?;
+    refresh(&located.element, &located.info.app)
 }
 
 /// Ventana ya resuelta, con el PID para poder activar su app.
@@ -629,6 +750,15 @@ impl WindowBridge for AxWindows {
         self.on_main(move || move_on_main(&target, x, y))?
     }
 
+    fn place(
+        &self,
+        target: &WindowTarget,
+        place: WindowPlace,
+    ) -> Result<WindowInfo, WindowFailure> {
+        let target = target.clone();
+        self.on_main(move || place_on_main(&target, place))?
+    }
+
     fn resize(
         &self,
         target: &WindowTarget,
@@ -708,5 +838,54 @@ mod tests {
         assert_eq!(to_i32(-12.6), -13);
         assert_eq!(to_u32(-4.0), 0);
         assert_eq!(to_u32(799.5), 800);
+    }
+
+    #[test]
+    fn colocar_usa_la_pantalla_visible() {
+        let window = WindowInfo {
+            app: "Atlas".to_owned(),
+            title: "Atlas".to_owned(),
+            x: 100,
+            y: 100,
+            width: 800,
+            height: 600,
+            focused: true,
+            minimized: false,
+        };
+        let visible = (0.0, 25.0, 1920.0, 1030.0);
+        assert_eq!(
+            placed_rect(&window, visible, WindowPlace::Left),
+            (0.0, 25.0, 960.0, 1030.0)
+        );
+        assert_eq!(
+            placed_rect(&window, visible, WindowPlace::Right),
+            (960.0, 25.0, 960.0, 1030.0)
+        );
+        assert_eq!(
+            placed_rect(&window, visible, WindowPlace::Center),
+            (560.0, 240.0, 800.0, 600.0)
+        );
+        assert_eq!(
+            placed_rect(&window, visible, WindowPlace::Maximize),
+            (0.0, 25.0, 1920.0, 1030.0)
+        );
+    }
+
+    #[test]
+    fn el_solape_elige_la_pantalla_de_la_ventana() {
+        let left_screen = (0.0, 25.0, 1920.0, 1030.0);
+        let right_screen = (1920.0, 25.0, 1280.0, 1030.0);
+        assert_eq!(
+            overlap_area((100.0, 100.0, 800.0, 600.0), left_screen),
+            480_000.0
+        );
+        assert_eq!(
+            overlap_area((2000.0, 100.0, 800.0, 600.0), right_screen),
+            480_000.0
+        );
+        assert_eq!(
+            overlap_area((5000.0, 100.0, 800.0, 600.0), right_screen),
+            0.0
+        );
     }
 }

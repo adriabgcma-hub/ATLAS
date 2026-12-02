@@ -390,6 +390,17 @@ pub enum WindowAction {
     FocusWindow,
 }
 
+/// Colocación relativa a la pantalla visible: evita exigir coordenadas al
+/// modelo cuando el usuario pide «a la izquierda», «centra» o «maximiza».
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowPlace {
+    Left,
+    Right,
+    Center,
+    Maximize,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WindowsPayload {
@@ -408,6 +419,9 @@ pub struct WindowsPayload {
     pub width: Option<u32>,
     #[serde(default)]
     pub height: Option<u32>,
+    /// Solo para `move_window`; sustituye a `x`/`y` cuando está presente.
+    #[serde(default)]
+    pub place: Option<WindowPlace>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

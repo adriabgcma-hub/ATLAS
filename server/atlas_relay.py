@@ -90,17 +90,21 @@ SYSTEM_FIXED = (
     "Tienes herramientas de calendario: usa SIEMPRE calendar_read cuando "
     "pregunten por agenda, eventos o calendario, aunque el mensaje anterior "
     "hablara de otra cosa; hefesto_system es solo para datos técnicos del Mac "
-    "(CPU, batería, red, discos, procesos) y nunca para agenda. " 
+    "(CPU, batería, red, discos, procesos) y nunca para agenda, apps ni webs. "
     "Para abrir algo, decide primero si es una app instalada (hefesto_apps con "
     "action=open) o una página web (hefesto_open_url con la URL http/https); si "
     "no está claro cuál de las dos, pregunta al usuario antes de abrir. "
     "Para ventanas usa hefesto_windows (mover, redimensionar, traer al frente) y "
-    "para apps usa hefesto_apps. Las acciones de accesibilidad y de control del "
-    "Mac se hacen siempre por la vía directa de su herramienta, nunca simuladas "
-    "con teclas. hefesto_keyboard es el último recurso y SOLO se usa si el "
-    "usuario pide explícitamente teclear un texto o pulsar un atajo concreto; "
-    "nunca la uses para simular ventanas, accesibilidad, abrir webs ni otros "
-    "efectos que otra herramienta ya cubra. "
+    "para apps usa hefesto_apps; el campo app es obligatorio y se pasa tal cual "
+    "lo escriba el usuario, aunque tenga una errata: el Mac resuelve nombres "
+    "parecidos. Para «a la izquierda/derecha/centrar/maximizar» usa place "
+    "(left/right/center/maximize); x e y solo si el usuario da coordenadas. "
+    "Las acciones de accesibilidad y de control del Mac se hacen siempre por la "
+    "vía directa de su herramienta, nunca simuladas con teclas. hefesto_keyboard "
+    "es el último recurso y SOLO se usa si el usuario pide explícitamente "
+    "teclear un texto o pulsar un atajo concreto; nunca la uses para simular "
+    "ventanas, accesibilidad, abrir webs ni otros efectos que otra herramienta "
+    "ya cubra. "
     "Para cualquier acción que cubra una de tus herramientas (calendario o "
     "Hefesto), llama la herramienta directamente y deja que la confirmación la "
     "gestione el sistema con su tarjeta: no pidas permiso tú con palabras. Solo "
@@ -377,6 +381,10 @@ HEFESTO_MEDIA_TOOL = {
     },
 }
 
+# Colocaciones relativas: el dispositivo calcula la geometría de la pantalla
+# visible, así el modelo no tiene que inventar coordenadas.
+_WINDOW_PLACES = ("left", "right", "center", "maximize")
+
 HEFESTO_WINDOWS_TOOL = {
     "id": "hefesto_windows",
     "risk": "external",
@@ -385,11 +393,14 @@ HEFESTO_WINDOWS_TOOL = {
     # list es lectura y no la abre. _handle_tool_call no debe abrir otra.
     "planConfirmation": True,
     "description": ("Lista, mueve, redimensiona o trae al frente ventanas de apps del Mac "
-                    "con Hefesto. action=list enumera las ventanas estándar (≤30, sin "
-                    "confirmación); move necesita app, x e y; resize, app, width y height "
-                    "(100–10000); focus, app. `title` concreta por título e `index` (1–99) "
-                    "por orden entre las ventanas de la app. Mover, redimensionar y traer "
-                    "al frente piden confirmación."),
+                    "con Hefesto. action=list enumera las ventanas (≤30, incluye "
+                    "diálogos, sin confirmación); move necesita app y place "
+                    "(left, right, center o maximize) —o x e y si el usuario da "
+                    "coordenadas—; resize, app, width y height (100–10000); focus, app. "
+                    "`title` concreta por título e `index` (1–99) por orden entre las "
+                    "ventanas de la app. El nombre de la app admite erratas leves: "
+                    "pásalo tal cual lo escriba el usuario. Mover, redimensionar y "
+                    "traer al frente piden confirmación."),
     "schema": {
         "type": "object",
         "properties": {
@@ -400,7 +411,11 @@ HEFESTO_WINDOWS_TOOL = {
             "title": {"type": "string",
                       "description": "título de la ventana (exacto y luego contiene)"},
             "index": {"type": "integer", "minimum": 1, "maximum": 99,
-                      "description": "ventana 1-based entre las estándar de la app"},
+                      "description": "ventana 1-based entre las de la app"},
+            "place": {"type": "string", "enum": list(_WINDOW_PLACES),
+                      "description": ("colocación relativa para move: left/right ocupan "
+                                      "media pantalla, center conserva el tamaño y "
+                                      "maximize llena el área visible")},
             "x": {"type": "integer", "minimum": -20000, "maximum": 20000,
                   "description": "posición horizontal absoluta en puntos"},
             "y": {"type": "integer", "minimum": -20000, "maximum": 20000,
@@ -723,6 +738,11 @@ def tool_card_summary(name: str, args: dict) -> str:
     if name == "hefesto_windows":
         action = str(args.get("action", ""))
         app = str(args.get("app", "")).strip() or "la app"
+        if action == "move" and args.get("place"):
+            where = {"left": "a la izquierda", "right": "a la derecha",
+                     "center": "al centro", "maximize": "maximizada"}.get(
+                         str(args.get("place")), str(args.get("place")))
+            return f"Mover la ventana de {app} {where}"
         labels = {
             "move": f"Mover la ventana de {app}",
             "resize": f"Redimensionar la ventana de {app}",
@@ -1884,11 +1904,17 @@ class Brain:
                 return "index fuera de rango (1–99)"
             arguments["index"] = index
         if action == "move":
-            for key in ("x", "y"):
-                value = args.get(key)
-                if type(value) is not int or not -20000 <= value <= 20000:
-                    return "x/y fuera de rango (-20000–20000)"
-                arguments[key] = value
+            place = args.get("place")
+            if place is not None:
+                if not isinstance(place, str) or place not in _WINDOW_PLACES:
+                    return "place inválido (left, right, center o maximize)"
+                arguments["place"] = place
+            else:
+                for key in ("x", "y"):
+                    value = args.get(key)
+                    if type(value) is not int or not -20000 <= value <= 20000:
+                        return "x/y fuera de rango (-20000–20000)"
+                    arguments[key] = value
         elif action == "resize":
             for key in ("width", "height"):
                 value = args.get(key)
@@ -2254,6 +2280,11 @@ class Brain:
             action = str(args.get("action", "?"))
             app = str(args.get("app", "?")).strip() or "?"
             if action == "move":
+                if args.get("place"):
+                    labels = {"left": "a la izquierda", "right": "a la derecha",
+                              "center": "al centro", "maximize": "maximizada"}
+                    where = labels.get(str(args.get("place")), str(args.get("place")))
+                    return (f"Mover la ventana de {app} {where}", "write")
                 return (f"Mover la ventana de {app} a {args.get('x', '?')},{args.get('y', '?')}",
                         "write")
             if action == "resize":

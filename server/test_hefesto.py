@@ -1146,6 +1146,27 @@ class WindowsJournalTests(JournalFixture, unittest.TestCase):
             invocation, output={"text": "Ventana «Notas» de «TextEdit» movida a 100,200"}))
         self.assertEqual(done["state"], "succeeded")
 
+    def test_windows_move_acepta_place_y_rechaza_el_resto(self):
+        self.ready()
+        placed = {"action": "move_window", "app": "TextEdit", "place": "left"}
+        ack = self.ok("submit", peer=CONTROLLER,
+                      **self.windows(placed, submissionId="submission-win-place",
+                                     taskId="task-win-place"))
+        invocation = self.next()
+        self.assertEqual(invocation["invocationId"], ack["invocationId"])
+        self.assertEqual(invocation["arguments"], placed)
+        done = self.ok("result", **self.result_fields(
+            invocation, output={"text": "Ventana «Notas» de «TextEdit» a la izquierda "
+                                        "en 0,25 (960×1030)"}))
+        self.assertEqual(done["state"], "succeeded")
+        for place in ("top", "LEFT", "", True, 1, None, []):
+            with self.subTest(place=place):
+                self.error("bad_argument", "submit", peer=CONTROLLER,
+                           **self.windows({"action": "move_window", "app": "TextEdit",
+                                           "place": place}))
+        self.error("bad_argument", "submit", peer=CONTROLLER,
+                   **self.windows({"action": "move_window", "app": "TextEdit"}))
+
     def test_windows_resize_y_focus_aceptan_sus_claves_cerradas(self):
         self.ready()
         resize = {"action": "resize_window", "app": "TextEdit", "title": "Notas",

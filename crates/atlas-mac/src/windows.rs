@@ -1,5 +1,7 @@
 use crate::keyboard::NO_PERMISSION_TEXT;
-use crate::wire::{OutputPayload, WindowAction, WindowRecord, WindowsOutput, WindowsPayload};
+use crate::wire::{
+    OutputPayload, WindowAction, WindowPlace, WindowRecord, WindowsOutput, WindowsPayload,
+};
 
 pub const MISSING_APP_TEXT: &str = "falta app";
 pub const BAD_INDEX_TEXT: &str = "index fuera de rango (1–99)";
@@ -53,6 +55,8 @@ pub trait WindowBridge: Send + Sync {
     fn permission(&self) -> bool;
     fn list(&self, app: Option<&str>) -> Result<Vec<WindowInfo>, WindowFailure>;
     fn move_to(&self, target: &WindowTarget, x: i32, y: i32) -> Result<WindowInfo, WindowFailure>;
+    fn place(&self, target: &WindowTarget, place: WindowPlace)
+        -> Result<WindowInfo, WindowFailure>;
     fn resize(
         &self,
         target: &WindowTarget,
@@ -175,6 +179,28 @@ fn failure_output(action: WindowAction, failure: WindowFailure) -> crate::Result
     OutputPayload::text(text)
 }
 
+fn place_label(place: WindowPlace) -> &'static str {
+    match place {
+        WindowPlace::Left => "a la izquierda",
+        WindowPlace::Right => "a la derecha",
+        WindowPlace::Center => "centrada",
+        WindowPlace::Maximize => "maximizada",
+    }
+}
+
+fn format_placed(info: &WindowInfo, place: WindowPlace) -> String {
+    format!(
+        "Ventana «{}» de «{}» {} en {},{} ({}×{})",
+        info.title,
+        info.app,
+        place_label(place),
+        info.x,
+        info.y,
+        info.width,
+        info.height
+    )
+}
+
 pub fn handle_windows(
     bridge: &dyn WindowBridge,
     payload: &WindowsPayload,
@@ -204,6 +230,17 @@ pub fn handle_windows(
                 Ok(target) => target,
                 Err(text) => return OutputPayload::text(text),
             };
+            // La colocación relativa manda si viene: el modelo no necesita
+            // conocer la pantalla ni convertir «izquierda» en coordenadas.
+            if let Some(place) = payload.place {
+                if !bridge.permission() {
+                    return OutputPayload::text(NO_PERMISSION_TEXT);
+                }
+                return match bridge.place(&target, place) {
+                    Ok(info) => OutputPayload::text(format_placed(&info, place)),
+                    Err(failure) => failure_output(payload.action, failure),
+                };
+            }
             let (x, y) = match position(payload) {
                 Ok(position) => position,
                 Err(text) => return OutputPayload::text(text),
@@ -268,6 +305,7 @@ mod tests {
         Permission,
         List(Option<String>),
         Move(WindowTarget, i32, i32),
+        Place(WindowTarget, WindowPlace),
         Resize(WindowTarget, u32, u32),
         Focus(WindowTarget),
     }
@@ -349,6 +387,15 @@ mod tests {
             self.outcome()
         }
 
+        fn place(
+            &self,
+            target: &WindowTarget,
+            place: WindowPlace,
+        ) -> Result<WindowInfo, WindowFailure> {
+            self.record(Call::Place(target.clone(), place));
+            self.outcome()
+        }
+
         fn resize(
             &self,
             target: &WindowTarget,
@@ -388,6 +435,7 @@ mod tests {
             y: None,
             width: None,
             height: None,
+            place: None,
         }
     }
 
@@ -731,6 +779,43 @@ mod tests {
                 Call::Resize(target.clone(), 1200, 800),
                 Call::Permission,
                 Call::Focus(target),
+            ]
+        );
+    }
+
+    #[test]
+    fn place_mueve_sin_coordenadas_y_gana_a_xy() {
+        let bridge = FakeBridge::new(Vec::new());
+        let target = WindowTarget {
+            app: "TextEdit".to_owned(),
+            title: None,
+            index: None,
+        };
+        let placed = WindowsPayload {
+            app: Some("TextEdit".to_owned()),
+            place: Some(WindowPlace::Left),
+            ..payload(WindowAction::MoveWindow)
+        };
+        assert_eq!(
+            text(&bridge, &placed),
+            "Ventana «Documento» de «TextEdit» a la izquierda en 10,20 (800×600)"
+        );
+        let with_coordinates = WindowsPayload {
+            x: Some(300),
+            y: Some(400),
+            ..placed.clone()
+        };
+        assert_eq!(
+            text(&bridge, &with_coordinates),
+            "Ventana «Documento» de «TextEdit» a la izquierda en 10,20 (800×600)"
+        );
+        assert_eq!(
+            bridge.calls(),
+            vec![
+                Call::Permission,
+                Call::Place(target.clone(), WindowPlace::Left),
+                Call::Permission,
+                Call::Place(target, WindowPlace::Left),
             ]
         );
     }

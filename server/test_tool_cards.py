@@ -97,6 +97,11 @@ class ToolCardSummaryTests(unittest.TestCase):
             atlas_relay.tool_card_summary("hefesto_windows",
                                           {"action": "focus", "app": "Safari"}),
             "Traer al frente la ventana de Safari")
+        self.assertEqual(
+            atlas_relay.tool_card_summary("hefesto_windows",
+                                          {"action": "move", "app": "Safari",
+                                           "place": "left"}),
+            "Mover la ventana de Safari a la izquierda")
 
     def test_abrir_web_no_filtra_la_url(self):
         summary = atlas_relay.tool_card_summary(

@@ -158,7 +158,7 @@ solicitudes**. El servidor deriva identidad y permisos de la conexión TLS.
 | `hefesto.apps` | `hefesto_apps` (`requiresConfirmation: False`) | `{action, name?, bundleId?, query?}` | `{text}` resumen (`open`/`close`) o `{apps:[{name, bundleId, running}]}` (`list`) |
 | `hefesto.keyboard` | `hefesto_keyboard` (`requiresConfirmation: True`) | `{action, text?, combo?}` | `{text}` resumen |
 | `hefesto.media` | `hefesto_media` (`requiresConfirmation: True`) | `{action, count?, level?}` | `{text}` resumen |
-| `hefesto.windows` | `hefesto_windows` (`requiresConfirmation: True`) | `{action, app?, title?, index?, x?, y?, width?, height?}` | `{text}` resumen o `{windows:[{app, title, x, y, width, height, focused, minimized}]}` (`list_windows`) |
+| `hefesto.windows` | `hefesto_windows` (`requiresConfirmation: True`) | `{action, app?, title?, index?, x?, y?, width?, height?, place?}` | `{text}` resumen o `{windows:[{app, title, x, y, width, height, focused, minimized}]}` (`list_windows`) |
 | `hefesto.system` | `hefesto_system` (`requiresConfirmation: False`) | `{action: os\|disk\|uptime\|memory\|cpu\|battery\|network\|volumes\|processes}` | `{text}` con la salida acotada |
 | `hefesto.terminal` | `hefesto_terminal` (`requiresConfirmation: True`) | `{program, args}` | `{text}` con la salida acotada |
 | `hefesto.capture` | `hefesto_capture` (`requiresConfirmation: True`) | `{target: screen}` | `{text}` con el nombre del PNG y el texto reconocido |
@@ -264,11 +264,16 @@ no hay burbuja violeta. El protocolo sigue en v9: el cambio es aditivo
 (`level` opcional y una acción nueva) y ambos extremos siguen rechazando
 versiones distintas de 9.
 
-`windows` lista y mueve, redimensiona o trae al frente ventanas estándar de apps
+`windows` lista y mueve, redimensiona o trae al frente ventanas de apps
 regulares por Accessibility pública: `action` vale `list_windows`, `move_window`,
 `resize_window` o `focus_window`; `app` y `title` admiten ≤256 bytes, `index` es
 1-based (1–99) y `title` se resuelve exacto y, si no hay exacto, por contenido,
-con error estable si hay varias coincidencias. El relay expone `hefesto_windows`
+con error estable si hay varias coincidencias. Se aceptan las ventanas con rol
+`AXWindow` (estándar primero; después diálogos y flotantes) y la app se resuelve
+por nombre o bundle con tolerancia a mayúsculas, acentos y erratas leves.
+`move_window` admite `place` (`left`/`right`/`center`/`maximize`) calculado
+sobre el `visibleFrame` de la pantalla que más solapa con la ventana; si no hay
+`place`, exige `x`+`y`. El relay expone `hefesto_windows`
 con `requiresConfirmation: True` y `planConfirmation: True`: `list_windows` no
 abre tarjeta (lectura) y cada efecto válido abre exactamente una; sin burbuja.
 Los títulos de ventana son datos del usuario y no se registran en el log del

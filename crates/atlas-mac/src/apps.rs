@@ -51,12 +51,103 @@ fn norm(value: &str) -> String {
         .collect()
 }
 
-fn matches_name(app: &AppRef, needle: &str) -> bool {
-    norm(&app.name) == needle || app.aliases.iter().any(|alias| norm(alias) == needle)
-}
-
 fn contains_name(app: &AppRef, needle: &str) -> bool {
     norm(&app.name).contains(needle) || app.aliases.iter().any(|alias| norm(alias).contains(needle))
+}
+
+/// Distancia de Damerau-Levenshtein (alineación de cadena óptima): cuenta como
+/// una sola edición la transposición de letras vecinas («altas» → «atlas»).
+fn distance(left: &str, right: &str) -> usize {
+    let left: Vec<char> = left.chars().collect();
+    let right: Vec<char> = right.chars().collect();
+    let mut table = vec![vec![0usize; right.len() + 1]; left.len() + 1];
+    for (i, row) in table.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in table[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=left.len() {
+        for j in 1..=right.len() {
+            let cost = usize::from(left[i - 1] != right[j - 1]);
+            table[i][j] = (table[i - 1][j] + 1)
+                .min(table[i][j - 1] + 1)
+                .min(table[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && left[i - 1] == right[j - 2] && left[i - 2] == right[j - 1] {
+                table[i][j] = table[i][j].min(table[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    table[left.len()][right.len()]
+}
+
+/// Parecido entre un nombre de app y lo pedido: 0 exacto, 10 prefijo (o token
+/// de nombre/bundle), 100+distancia para erratas. `None` si no hay parecido
+/// suficiente. Pensado para que «atkas» o «altas» resuelvan «Atlas».
+pub fn match_score(candidate: &str, wanted: &str) -> Option<u32> {
+    let candidate_norm = norm(candidate);
+    let wanted_norm = norm(wanted);
+    if candidate_norm.is_empty() || wanted_norm.is_empty() {
+        return None;
+    }
+    if candidate_norm == wanted_norm {
+        return Some(0);
+    }
+    let wanted_len = wanted_norm.chars().count();
+    if wanted_len < 3 {
+        return None;
+    }
+    let token_prefix = candidate
+        .split(|c: char| !c.is_alphanumeric())
+        .map(norm)
+        .any(|token| !token.is_empty() && token.starts_with(&wanted_norm));
+    if candidate_norm.starts_with(&wanted_norm) || token_prefix {
+        return Some(10);
+    }
+    // Con pocas letras, exigir la misma longitud evita que «mail» resuelva
+    // «Gmail» solo por una inserción.
+    let candidate_len = candidate_norm.chars().count();
+    if wanted_len <= 4 && candidate_len != wanted_len {
+        return None;
+    }
+    let allowed = if wanted_len <= 5 { 1 } else { 2 };
+    let distance = distance(&candidate_norm, &wanted_norm);
+    (distance <= allowed).then_some(100 + distance as u32)
+}
+
+/// Mejor coincidencia laxa del catálogo; si dos apps empatan se devuelve
+/// `None` para no actuar sobre la equivocada («no encuentro» es preferible).
+fn find_fuzzy<'a>(catalog: &'a [AppRef], wanted: &str) -> Option<&'a AppRef> {
+    let mut best: Option<(&AppRef, u32)> = None;
+    let mut tied = false;
+    for app in catalog {
+        let mut score = match_score(&app.name, wanted);
+        for alias in &app.aliases {
+            if let Some(alias_score) = match_score(alias, wanted) {
+                score = Some(score.map_or(alias_score, |current| current.min(alias_score)));
+            }
+        }
+        let Some(score) = score else {
+            continue;
+        };
+        match best {
+            None => {
+                best = Some((app, score));
+                tied = false;
+            }
+            Some((_, current)) if score < current => {
+                best = Some((app, score));
+                tied = false;
+            }
+            Some((_, current)) if score == current && score > 0 => tied = true,
+            _ => {}
+        }
+    }
+    if tied {
+        None
+    } else {
+        best.map(|(app, _)| app)
+    }
 }
 
 pub fn find_installed<'a>(
@@ -69,8 +160,8 @@ pub fn find_installed<'a>(
             return Some(hit);
         }
     }
-    let name = name.map(norm)?;
-    catalog.iter().find(|app| matches_name(app, &name))
+    let name = name?;
+    find_fuzzy(catalog, name)
 }
 
 pub fn build_list(running: &[AppRef], installed: &[AppRef], query: Option<&str>) -> Vec<AppRecord> {
@@ -232,6 +323,51 @@ mod tests {
         }
         let music = vec![app_with_aliases("Música", "com.apple.Music", &["Music"])];
         assert!(find_installed(&music, Some("musica"), None).is_some());
+    }
+
+    #[test]
+    fn resuelve_erratas_y_transposiciones_razonables() {
+        let catalog = vec![
+            app("Atlas", "com.atlas.next"),
+            app("Safari", "com.apple.Safari"),
+            app("Spotify", "com.spotify.client"),
+        ];
+        for name in ["atkas", "altas", "atla", " ATLAS "] {
+            let hit = find_installed(&catalog, Some(name), None)
+                .unwrap_or_else(|| panic!("no resolvió {name}"));
+            assert_eq!(hit.bundle_id, "com.atlas.next", "con {name}");
+        }
+        assert_eq!(
+            find_installed(&catalog, Some("safary"), None)
+                .unwrap()
+                .bundle_id,
+            "com.apple.Safari"
+        );
+        // El nombre corto no se pega a otra app solo por parecerse.
+        let with_gmail = vec![app("Gmail", "com.google.Gmail")];
+        assert!(find_installed(&with_gmail, Some("mail"), None).is_none());
+        assert!(find_installed(&catalog, Some("x"), None).is_none());
+    }
+
+    #[test]
+    fn nombre_ambiguo_no_elige_a_ciegas() {
+        let duplicated = vec![
+            app("Atlas", "com.atlas.next"),
+            app("Atlas", "com.otro.atlas"),
+        ];
+        // Mismo nombre exacto: se queda el primero.
+        assert_eq!(
+            find_installed(&duplicated, Some("atlas"), None)
+                .unwrap()
+                .bundle_id,
+            "com.atlas.next"
+        );
+        let ambiguous = vec![
+            app("Atlanta", "com.a.atlanta"),
+            app("Atlante", "com.b.atlante"),
+        ];
+        // «atlanto» dista lo mismo de ambas: mejor no actuar.
+        assert!(find_installed(&ambiguous, Some("atlanto"), None).is_none());
     }
 
     #[test]

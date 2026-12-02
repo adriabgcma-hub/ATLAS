@@ -30,6 +30,7 @@ _MEDIA_ACTIONS = ("volume_up", "volume_down", "volume_set", "mute", "brightness_
                   "brightness_down", "play_pause", "next", "previous")
 _MEDIA_COUNT_ACTIONS = ("volume_up", "volume_down", "brightness_up", "brightness_down")
 _WINDOW_ACTIONS = ("list_windows", "move_window", "resize_window", "focus_window")
+_WINDOW_PLACES = ("left", "right", "center", "maximize")
 _SYSTEM_ACTIONS = ("os", "disk", "uptime", "memory", "cpu", "battery",
                    "network", "volumes", "processes")
 _TERMINAL_ROOTS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
@@ -44,7 +45,7 @@ _MAX_TERMINAL_BYTES = 4096
 _CAPTURE_TARGETS = ("screen",)
 _WINDOW_KEYS = {
     "list_windows": {"action", "app"},
-    "move_window": {"action", "app", "title", "index", "x", "y"},
+    "move_window": {"action", "app", "title", "index", "x", "y", "place"},
     "resize_window": {"action", "app", "title", "index", "width", "height"},
     "focus_window": {"action", "app", "title", "index"},
 }
@@ -381,6 +382,11 @@ def _validate(method, path, raw):
             for key in ("width", "height"):
                 if key in args and (type(args[key]) is not int or not 100 <= args[key] <= 10000):
                     raise _Rejected("bad_argument", 400)
+            if "place" in args and args["place"] not in _WINDOW_PLACES:
+                raise _Rejected("bad_argument", 400)
+            if (action == "move_window" and "place" not in args
+                    and ("x" not in args or "y" not in args)):
+                raise _Rejected("bad_argument", 400)
         elif body["toolId"] == "hefesto.system":
             action = args.get("action")
             if action not in _SYSTEM_ACTIONS:

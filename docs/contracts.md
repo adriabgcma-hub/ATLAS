@@ -215,7 +215,7 @@ Music/Movies), `hefesto.write_file` (`{path, content, expectedHash|null}`),
 `hefesto.rename` (`{from, to}`), `hefesto.apps` (`{action, name?, bundleId?,
 query?}`), `hefesto.keyboard` (`{action, text?, combo?}`), `hefesto.media`
 (`{action, count?, level?}`), `hefesto.windows` (`{action, app?, title?, index?,
-x?, y?, width?, height?}`) y la interna `hefesto.file_info` (`{path}`). El relay expone
+x?, y?, width?, height?, place?}`) y la interna `hefesto.file_info` (`{path}`). El relay expone
 al modelo `hefesto_echo` (asíncrono), `hefesto_list_dir` y `hefesto_read_file`
 (lectura síncrona, con confirmación por operación), `hefesto_write_file`
 (`{path, content, mode}`) y `hefesto_rename`; `hefesto.file_info` no está en el
@@ -243,10 +243,13 @@ cada invocación válida abre una tarjeta y no hay burbuja. El protocolo sigue e
 v9: `level` y `volume_set` son aditivos y un journal o dispositivo antiguo los
 rechaza con error estable, sin afectar al resto de acciones.
 
-`hefesto.windows` (`{action, app?, title?, index?, x?, y?, width?, height?}`)
-lista y mueve, redimensiona o trae al frente ventanas estándar. El relay expone
-`hefesto_windows` con `requiresConfirmation: True` y `planConfirmation: True`:
-`list` no abre tarjeta y cada efecto válido abre exactamente una; sin burbuja.
+`hefesto.windows`
+(`{action, app?, title?, index?, x?, y?, width?, height?, place?}`)
+lista y mueve, redimensiona o trae al frente ventanas de apps (estándar,
+diálogos y flotantes). `place` (`left/right/center/maximize`) permite mover sin
+coordenadas. El relay expone `hefesto_windows` con `requiresConfirmation: True`
+y `planConfirmation: True`: `list` no abre tarjeta y cada efecto válido abre
+exactamente una; sin burbuja.
 
 `hefesto.system` (`{action: os|disk|uptime|memory|cpu|battery|network|volumes|processes}`)
 ejecuta consultas de solo lectura por adaptadores fijos. El relay expone
@@ -309,7 +312,7 @@ Rutas del protocolo (cuerpo exacto, sin campos extra):
 | `hefesto.apps` | `{action, name?, bundleId?, query?}` | `{text}` resumen (`open`/`close`) o `{apps:[{name, bundleId, running}]}` (`list`) |
 | `hefesto.keyboard` | `{action, text?, combo?}` | `{text}` resumen |
 | `hefesto.media` | `{action, count?, level?}` | `{text}` resumen |
-| `hefesto.windows` | `{action, app?, title?, index?, x?, y?, width?, height?}` | `{text}` resumen o `WindowsOutput` (`list_windows`) |
+| `hefesto.windows` | `{action, app?, title?, index?, x?, y?, width?, height?, place?}` | `{text}` resumen o `WindowsOutput` (`list_windows`) |
 | `hefesto.system` | `{action: os\|disk\|uptime\|memory\|cpu\|battery\|network\|volumes\|processes}` | `{text}` con la salida acotada |
 | `hefesto.terminal` | `{program, args}` | `{text}` con la salida acotada |
 | `hefesto.capture` | `{target: screen}` | `{text}` con el nombre del PNG y el texto reconocido |
@@ -340,6 +343,8 @@ type WindowPayload = {
   y?: number
   width?: number
   height?: number
+  /** Solo en `move_window`: colocación relativa (sustituye a x/y). */
+  place?: 'left' | 'right' | 'center' | 'maximize'
 }
 
 /** Fila de `hefesto.windows` (`action: list_windows`). */
@@ -524,47 +529,63 @@ reentregarla ni reejecutarla.
 
 ### Ventanas
 
-`hefesto.windows` recibe `{action, app?, title?, index?, x?, y?, width?, height?}`
+`hefesto.windows` recibe
+`{action, app?, title?, index?, x?, y?, width?, height?, place?}`
 con `action` obligatoria y solo `list_windows`, `move_window`, `resize_window` o
 `focus_window`. El conjunto de claves está cerrado **por acción**:
-`list_windows` admite `action|app`; `move_window`, `action|app|title|index|x|y`;
-`resize_window`, `action|app|title|index|width|height`; `focus_window`,
+`list_windows` admite `action|app`; `move_window`,
+`action|app|title|index|x|y|place`; `resize_window`,
+`action|app|title|index|width|height`; `focus_window`,
 `action|app|title|index`. Una clave extra se rechaza con `bad_argument`. `app`
 (de efecto) es texto no vacío ≤256 bytes; `title` ≤256 bytes; `index` es entero
-1–99; `x`/`y` están entre −20000 y 20000; `width`/`height`, entre 100 y 10000.
+1–99; `x`/`y` están entre −20000 y 20000; `width`/`height`, entre 100 y 10000;
+`place` es `left`, `right`, `center` o `maximize`. `move_window` exige `place`
+o el par `x`+`y`; si llegan ambos, manda `place`.
 El journal valida todo esto antes de crear fila (`bad_action`/`bad_argument`) y
 deja `unknown` una operación en vuelo si el dispositivo reinicia, sin reentrega.
 
 En el dispositivo, las apps regulares se localizan con
-`NSWorkspace.runningApplications` y sus ventanas estándar con Accessibility
-(`AXWindows`, solo las que exponen `AXStandardWindowSubrole`). El objetivo se
-elige por `index` (1-based), por `title` exacto y, si no hay exacto, por
+`NSWorkspace.runningApplications` y sus ventanas con Accessibility
+(`AXWindows`). Se aceptan las ventanas con rol `AXWindow`: las estándar
+(`AXStandardWindow`) primero y después diálogos y flotantes; un subrol
+desconocido se descarta y el escritorio de Finder (`AXScrollArea`) no cuenta.
+El nombre de la app se resuelve de forma laxa (sin mayúsculas, acentos,
+espacios ni puntuación): coincidencia exacta, prefijo o token, y erratas leves
+(Damerau-Levenshtein: 1 edición hasta 5 letras, 2 desde 6); con empate entre
+apps no se elige ninguna. Así «atkas» o «altas» resuelven «Atlas». El objetivo
+se elige por `index` (1-based), por `title` exacto y, si no hay exacto, por
 contenido; si varias ventanas coinciden el texto estable es
 `hay N ventanas de «App» que coinciden; concreta el título o el índice` y no se
 elige ninguna al azar. Sin `title` ni `index` se usa la ventana con foco o, si
 ninguna lo tiene, la primera. `list_windows` devuelve hasta 30 `WindowRecord`
 con `{app, title, x, y, width, height, focused, minimized}` (`WindowsOutput`).
 
-Los efectos usan Accessibility pública: `move_window` fija `AXPosition` con la
-posición acotada a la unión de todas las pantallas conservando 200 pt de ancho y
-40 pt de barra de título visibles; `resize_window` fija `AXSize` entre 100 y
-10000; `focus_window` combina `AXFrontmost` en el elemento de aplicación,
-activación de AppKit, `AXRaise`, desminimizar y foco de ventana, y **comprueba**
-que la app sea la de primer plano (`frontmostApplication`, ~600 ms) antes de
-informar éxito. Los rechazos son texto estable: `falta app`,
-`index fuera de rango (1–99)`, `x/y fuera de rango (-20000–20000)`,
-`width/height fuera de rango (100–10000)`, `no encuentro una ventana de «App»`,
-la ambigüedad anterior y `no se pudo {mover|redimensionar|traer} la ventana: …`
-(por ejemplo `la app no aceptó el foco`); sin permiso de Accesibilidad se
-devuelve el texto de permiso del teclado y no se toca nada. Los resúmenes de
-éxito son `Ventana «T» de «App» movida a X,Y`,
+Los efectos usan Accessibility pública: `move_window` con `place` calcula la
+geometría sobre el área visible (`visibleFrame`) de la pantalla que más solapa
+con la ventana: `left`/`right` ocupan media pantalla, `center` conserva el
+tamaño y `maximize` llena el área; con `x`/`y` fija `AXPosition` acotada a la
+unión de todas las pantallas conservando 200 pt de ancho y 40 pt de barra de
+título visibles; `resize_window` fija `AXSize` entre 100 y 10000; `focus_window`
+combina `AXFrontmost` en el elemento de aplicación, activación de AppKit,
+`AXRaise`, desminimizar y foco de ventana, y **comprueba** que la app sea la de
+primer plano (`frontmostApplication`, ~600 ms) antes de informar éxito. Los
+rechazos son texto estable: `falta app`, `index fuera de rango (1–99)`,
+`x/y fuera de rango (-20000–20000)`, `width/height fuera de rango (100–10000)`,
+`«App» coincide con varias apps; indique el nombre exacto`,
+`no encuentro una ventana de «App»`, la ambigüedad de ventanas y
+`no se pudo {mover|redimensionar|traer} la ventana: …` (por ejemplo
+`la app no aceptó el foco`); sin permiso de Accesibilidad se devuelve el texto
+de permiso del teclado y no se toca nada. Los resúmenes de éxito son
+`Ventana «T» de «App» movida a X,Y`,
+`Ventana «T» de «App» a la izquierda|a la derecha|centrada|maximizada en X,Y (W×H)`,
 `Ventana «T» de «App» redimensionada a W×H` y
 `Ventana «T» de «App» traída al frente`.
 
 Visibilidad: `hefesto_windows` usa `requiresConfirmation: True` y
 `planConfirmation: True`; `list` es lectura y no abre tarjeta, y cada efecto
 válido abre **exactamente una** tarjeta con riesgo `write` y resumen
-`Mover la ventana de App a X,Y`, `Redimensionar la ventana de App a W×H` o
+`Mover la ventana de App a X,Y`, `Mover la ventana de App a la izquierda`
+(según `place`), `Redimensionar la ventana de App a W×H` o
 `Traer al frente la ventana de App`. No hay burbuja `agent: hefesto`. Los títulos de ventana son datos del usuario: el log del relay
 no escribe los argumentos de `hefesto_windows` y registra el resultado solo por
 longitud, así que ningún título sale del Mac por el log. El aviso de Telegram,

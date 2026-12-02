@@ -386,10 +386,35 @@ fn ventanas_v7_aterrizan_en_su_variante_sin_robar_apps() {
             y: Some(20),
             width: None,
             height: None,
+            place: None,
         })
     );
     let apps: ToolArguments = serde_json::from_str(r#"{"action":"list"}"#).unwrap();
     assert!(matches!(apps, ToolArguments::Apps(_)));
+}
+
+#[test]
+fn ventanas_aceptan_place_solo_en_move() {
+    let placed: ToolArguments =
+        serde_json::from_str(r#"{"action":"move_window","app":"Atlas","place":"left"}"#).unwrap();
+    assert_eq!(
+        placed,
+        ToolArguments::Windows(WindowsPayload {
+            action: WindowAction::MoveWindow,
+            app: Some("Atlas".to_owned()),
+            title: None,
+            index: None,
+            x: None,
+            y: None,
+            width: None,
+            height: None,
+            place: Some(WindowPlace::Left),
+        })
+    );
+    let invalid = serde_json::from_str::<ToolArguments>(
+        r#"{"action":"move_window","app":"Atlas","place":"top"}"#,
+    );
+    assert!(invalid.is_err());
 }
 
 #[test]

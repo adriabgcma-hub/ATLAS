@@ -1209,6 +1209,8 @@ class WindowsFlowTests(unittest.TestCase):
         for key in ("width", "height"):
             self.assertEqual((properties[key]["minimum"], properties[key]["maximum"]),
                              (100, 10000))
+        self.assertEqual(properties["place"]["enum"],
+                         ["left", "right", "center", "maximize"])
 
     def test_list_no_abre_tarjeta_y_formatea_las_ventanas(self):
         self.journal.accept("inv-win")
@@ -1269,6 +1271,24 @@ class WindowsFlowTests(unittest.TestCase):
         self.assertEqual(self.journal.submits[0]["toolId"], "hefesto.windows")
         self.assertEqual(self.journal.submits[0]["arguments"],
                          {"action": "move_window", "app": "TextEdit", "x": 10, "y": 20})
+        note.assert_not_called()
+
+    def test_move_con_place_traduce_y_resume(self):
+        self.journal.accept("inv-win")
+        self.journal.outcomes["inv-win"] = {
+            "state": "succeeded",
+            "output": {"text": "Ventana «Atlas» de «Atlas» a la izquierda en 0,25 (960×1030)"}}
+        with mock.patch.object(self.brain, "ask_confirmation",
+                               return_value="allow_once") as ask, \
+                mock.patch.object(self.brain, "_hefesto_note") as note:
+            result = self.brain.execute_tool(
+                "hefesto_windows", {"action": "move", "app": "Atlas", "place": "left"}, JOB)
+        self.assertEqual(result,
+                         "Ventana «Atlas» de «Atlas» a la izquierda en 0,25 (960×1030)")
+        self.assertEqual(ask.call_args.kwargs["summary"],
+                         ("Mover la ventana de Atlas a la izquierda", "write"))
+        self.assertEqual(self.journal.submits[0]["arguments"],
+                         {"action": "move_window", "app": "Atlas", "place": "left"})
         note.assert_not_called()
 
     def test_resize_pide_tarjeta_y_traduce_los_argumentos(self):
@@ -1352,6 +1372,12 @@ class WindowsFlowTests(unittest.TestCase):
              "x/y fuera de rango (-20000–20000)"),
             ({"action": "move", "app": "TextEdit", "x": True, "y": 0},
              "x/y fuera de rango (-20000–20000)"),
+            ({"action": "move", "app": "TextEdit"},
+             "x/y fuera de rango (-20000–20000)"),
+            ({"action": "move", "app": "TextEdit", "place": "top"},
+             "place inválido (left, right, center o maximize)"),
+            ({"action": "move", "app": "TextEdit", "place": True},
+             "place inválido (left, right, center o maximize)"),
             ({"action": "resize", "app": "TextEdit", "width": 99, "height": 600},
              "width/height fuera de rango (100–10000)"),
             ({"action": "resize", "app": "TextEdit", "width": 800},
