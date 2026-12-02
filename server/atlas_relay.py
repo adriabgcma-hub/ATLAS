@@ -87,9 +87,10 @@ SYSTEM_FIXED = (
     "sin abreviarlos ni alterarlos. Reporte el resultado de las herramientas "
     "tal cual, sin reinterpretarlo ni inventar motivos. "
     "Si el canal actual es Telegram, sé más breve. "
-    "Tienes herramientas de calendario: úsala cuando pregunten por eventos, "
-    "agenda o calendario (calendar_read para leer, calendar_write para editar) "
-    "en vez de inventar o usar otras herramientas. "
+    "Tienes herramientas de calendario: usa SIEMPRE calendar_read cuando "
+    "pregunten por agenda, eventos o calendario, aunque el mensaje anterior "
+    "hablara de otra cosa; hefesto_system es solo para datos técnicos del Mac "
+    "(CPU, batería, red, discos, procesos) y nunca para agenda. " 
     "Para abrir algo, decide primero si es una app instalada (hefesto_apps con "
     "action=open) o una página web (hefesto_open_url con la URL http/https); si "
     "no está claro cuál de las dos, pregunta al usuario antes de abrir. "
@@ -164,7 +165,10 @@ TOOL_DEFS = [
         "id": "calendar_read",
         "risk": "read",
         "requiresConfirmation": False,
-        "description": "Lee próximos eventos del calendario iCloud.",
+        "description": ("Lee próximos eventos del calendario. Úsala SIEMPRE que "
+                        "pregunten por agenda, eventos o calendario (qué tengo hoy, "
+                        "mañana, esta semana o los próximos días), nunca "
+                        "hefesto_system para eso."),
         "schema": {
             "type": "object",
             "properties": {
