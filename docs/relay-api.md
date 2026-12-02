@@ -267,17 +267,23 @@ de la confirmación no consume el plazo de la operación (30 s + espera).
 
 Sin credenciales → `501 calendar_not_configured`; fallo iCloud → `502 calendar_upstream`.
 
-### `GET /v1/calendar/upcoming?days=N`
+### `GET /v1/calendar/upcoming?days=N[&calendar=ID]`
 
 ```json
 {"events": [{"uid": "…", "summary": "Dentista", "start": "…", "end": "…",
              "status": "", "location": "", "calendar": "Casa"}]}
 ```
 
-`days` 1..31 (defecto 7); fuera de rango → `400 bad_days`. Solo iCloud.
-Nota: el cliente CalDAV usa PROPFIND + GET (no REPORT) para evitar el
-throttle de Apple. Las lecturas son rápidas (~10 s para todos los
-calendarios) y se cachean 120 s en el relay.
+`days` 1..31 (defecto 7); fuera de rango → `400 bad_days`. `calendar` es el
+`id` de `/v1/calendar/calendars` (URL-encoded) y solo filtra; un id
+desconocido devuelve lista vacía. CalDAV es Nextcloud (`CALDAV_URL`).
+
+Cada calendario se consulta con un `REPORT` `calendar-query` con
+`time-range` (una petición con los cuerpos incluidos); si el servidor no lo
+soporta se cae a PROPFIND + GET por evento. El `trashbin` se omite. El
+recorrido completo tiene un presupuesto de 20 s (los calendarios que no
+quepan se omiten) y el resultado se cachea 120 s por `(days, calendar)`. Las
+recurrencias no se expanden (evento base).
 
 ## Hefesto: listener mTLS separado (activo en atlas-hub, solo pruebas)
 

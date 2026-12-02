@@ -15,3 +15,4 @@ Documentación del proyecto Atlas.
 - [API del cerebro](./relay-api.md): documenta la API HTTP del relay Python (eventos, sesiones, límites y entorno).
 - [Atlas Hub: manual del servidor](./atlas-hub.md): **documento único del servidor** — máquinas, hardware, red (LAN/Tailscale/ufw), usuarios y sudoers, relay, panel, servicios Podman (Nextcloud, MariaDB, Jellyfin), Cockpit, despliegue, watchdog, backup, troubleshooting e instalación. Para colaboradores y otras IAs.
 - [Hub Panel: app macOS independiente](./panel-app-plan.md): plan y estado de la app de barra de menús (`apps/panel-app`) para monitorizar y reiniciar el relay aunque esté colgado (F1–F6: bundle firmado e instalado).
+- [Auditoría del sistema](./audit.md): registro de la auditoría del 2026-11-30 — suites ejecutadas, hallazgos, herramienta `server/audit_hub.py` y cómo deshacer los cambios.

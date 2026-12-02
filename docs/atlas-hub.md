@@ -421,8 +421,8 @@ ssh -t adria_admin@atlas-hub 'sudo install -m 600 -o atlas -g atlas /tmp/atlas-e
 
 ### Prohibiciones explícitas
 
-- NO martillear iCloud CalDAV: cada prueba real requiere permiso explícito
-  (throttle 403 de Apple ante ráfagas).
+- NO martillear el CalDAV: el relay usa Nextcloud (ya no iCloud) y cachea la
+  agenda 120 s; las pruebas repetidas sin esperar solo añaden carga a PHP.
 - NO abrir puertos a internet, NO webhooks de Telegram, NO auth por Telegram
   con permisos ampliados. Perímetro: LAN + tailnet.
 - NO editar `temp/atlas-relay/*` «mientras corre».
@@ -436,7 +436,8 @@ ssh -t adria_admin@atlas-hub 'sudo install -m 600 -o atlas -g atlas /tmp/atlas-e
 |---|---|---|
 | `403 same_network_only` | cliente fuera de la /24 y la tailnet | conectar a la LAN/VPN correcta |
 | Telegram `401/404` en getMe | token inválido | el relay muere con exit 2; arreglar `.env` y redeploy |
-| `502 calendar_upstream` / 403 iCloud | throttle de Apple o credencial | esperar 1-2 min; NO reintentar en bucle |
+| `502 calendar_upstream` | credencial (401) o Nextcloud/CalDAV caído | revisar Nextcloud y `CALDAV_*` del `.env`; la agenda tiene plazo de 20 s |
+| agenda lenta (>5 s) | Nextcloud tarda por evento o el caché expiró | la ruta usa REPORT con time-range; medir con `/v1/calendar/upcoming?days=1` |
 | relay en bucle de reinicio | error de arranque/config | `journalctl -u atlas-relay -n 50` |
 | deploy falla en `sudo -u atlas git …` | falta el sudoers mínimo | instalar `deploy/server/atlas-deploy.sudoers` (§11) |
 | deploy falla en `sudo systemctl restart` | unidad no instalada/rota | revisar `/etc/systemd/system/atlas-relay.service` (§11) |
