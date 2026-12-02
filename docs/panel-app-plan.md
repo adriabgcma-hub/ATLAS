@@ -427,7 +427,7 @@ command="sudo systemctl restart atlas-relay && sudo systemctl is-active atlas-re
   heredaba 16 px por no estar bajo `.row`). Bundle
   reconstruido (13 MB) con el KPI térmico, firmado con Apple Development,
   instalado con `ditto` en `~/Applications/Hub Panel.app` (firma profunda
-  válida) y relanzado; confirmación visual del usuario pendiente.
+  válida) y relanzado; confirmación visual del usuario (2026-11-30).
 
 ## 8. Pruebas
 

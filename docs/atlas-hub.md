@@ -232,6 +232,9 @@ Certificado **autofirmado** (`CN=atlas-hub`, caduca dic-2027): Safari permite
 continuar; el webview de Hub Panel (WKWebView) lo rechaza, por eso el botón
 «Abrir Cockpit» abre **Safari** vía `tauri-plugin-opener`. Si algún día se
 quiere ventana propia, la vía es un certificado de Tailscale (§12).
+Cockpit está **activado por socket**: `cockpit.socket` escucha en 9090 y
+arranca `cockpit.service` al conectar, así que es normal ver el servicio
+`inactive` en el snapshot del panel.
 
 ## 6. El relay
 
