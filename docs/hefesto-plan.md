@@ -388,7 +388,8 @@ pregunta antes de abrir.
    deja `unknown` una consulta en vuelo tras reinicio.
    El **terminal de consulta** (`hefesto_terminal`, protocolo v9) ejecuta argv
    directo sin shell: ruta absoluta dentro de `/usr/bin`, `/bin`, `/usr/sbin` o
-   `/sbin` **y nombre en la lista blanca** de 22 binarios de solo lectura
+   `/sbin` **o nombre permitido que el relay normaliza a esa ruta**, con el
+   nombre en la lista blanca de 22 binarios de solo lectura
    (`date`, `echo`, `hostname`, `ps`, `pwd`, `sleep`, `test`, `df`, `true`,
    `false`, `uname`, `whoami`, `id`, `groups`, `uptime`, `sw_vers`, `vm_stat`,
    `cal`, `seq`, `bc`, `printf`, `yes`), ≤32 argumentos y ≤4096 bytes de
@@ -1135,9 +1136,13 @@ Cambio de política decidido por el usuario y aplicado en el relay:
   gastar otro turno. Los resultados que vuelven al modelo se recortan (4.000
   caracteres en captura, sistema, terminal y calendario) y `http_429`/`max_turns`
   responden con un mensaje útil en vez de quedar vacíos.
-- **Pruebas**: Python 369 (21 nuevas de permisos, plan, batching y tokens),
-  frontend 75 (2 nuevas de etiqueta del plan), `tsc -b` y `lint` limpios.
-- **Publicado (2026-12-03)**: commit `9060358`; relay desplegado y `/v1/health`
-  OK. Sonda de solo lectura: `/v1/stats` 9→3 llamadas y 2.954,8→2.069,3 prompt
-  por llamada; `/v1/logs` 37/37 turnos antiguos con una sola tool y
-  `hefesto_system.actions` agrupando memoria, CPU y disco en una sola llamada.
+- **Pruebas**: Python 370 (21 de permisos, plan, batching y tokens; 1 de
+  normalización de terminal), frontend 75 (2 de etiqueta del plan), `tsc -b` y
+  `lint` limpios.
+- **Publicado (2026-12-03)**: commits `9060358` y `8d68170`; relay desplegado y
+  `/v1/health` OK. Sonda de solo lectura: `/v1/stats` 9→3 llamadas y
+  2.954,8→2.069,3 prompt por llamada; `/v1/logs` 37/37 turnos antiguos con una
+  sola tool y `hefesto_system.actions` agrupando memoria, CPU y disco en una
+  sola llamada. La prueba de terminal detectó que el modelo enviaba
+  `program: "pwd"`; se normaliza a `/bin/pwd`, la tarjeta muestra
+  `Ejecutar /bin/pwd` y la denegación no llegó a `submit`.

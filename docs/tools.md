@@ -16,6 +16,9 @@ descubre por function calling de Groq.
   `atlas_plan` pide **una sola aprobación** con la lista exacta. Después solo
   se ejecutan los pasos cuyo tool y argumentos coincidan; cualquier paso
   distinto vuelve a pedir confirmación individual.
+- **Terminal:** `program` acepta una ruta absoluta o un nombre permitido
+  (`pwd`, `date`, …); el relay normaliza el nombre a su ruta de macOS
+  (`/bin/<nombre>` o `/usr/bin/<nombre>`) antes de validar y abrir la tarjeta.
 - **Canales**: app (tarjeta con `allow_once`/`deny`) y Telegram (aviso de texto
   y respuesta «sí»/«no»). El relay decide igual en ambos.
 - La ausencia de respuesta nunca autoriza y la confirmación caduca en 5 min.

@@ -275,8 +275,10 @@ sin tarjeta y sin burbuja.
 
 `hefesto.terminal` (`{program, args}`) ejecuta un binario de **consulta** del
 sistema con argv directo, sin shell: `program` es una ruta absoluta dentro de
-`/usr/bin`, `/bin`, `/usr/sbin` o `/sbin` (≤1024 B) **y su nombre debe estar en
-la lista blanca** de 22 binarios de solo lectura (`date`, `echo`, `hostname`,
+`/usr/bin`, `/bin`, `/usr/sbin` o `/sbin` (≤1024 B) **o un nombre permitido**
+(`pwd`, `date`, …), que el relay normaliza a `/bin/<nombre>` o
+`/usr/bin/<nombre>`; **su nombre debe estar en la lista blanca** de 22 binarios
+de solo lectura (`date`, `echo`, `hostname`,
 `ps`, `pwd`, `sleep`, `test`, `df`, `true`, `false`, `uname`, `whoami`, `id`,
 `groups`, `uptime`, `sw_vers`, `vm_stat`, `cal`, `seq`, `bc`, `printf`, `yes`);
 `args` es una lista de hasta 32 argumentos de ≤1024 B cada uno y ≤4096 B en
@@ -647,7 +649,9 @@ resultado por longitud.
 
 `hefesto_terminal` recibe `{program, args}`: `program` es una ruta absoluta
 (≤1024 B) dentro de `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`, `/usr/local/bin` u
-`/opt/homebrew/bin`, sin componentes `.`/`..`; `args` es una lista de hasta 32
+`/opt/homebrew/bin`, sin componentes `.`/`..`; el relay acepta además un nombre
+permitido (`pwd`, `date`, …) y lo normaliza a `/bin/<nombre>` o
+`/usr/bin/<nombre>` antes de validar. `args` es una lista de hasta 32
 cadenas de ≤1024 B cada una y ≤4096 B en total. El conjunto de claves es
 cerrado. No hay shell: el binario se ejecuta con argv directo. Se rechazan por
 nombre los intérpretes y las vías de elevación o persistencia (`sh`, `bash`,
