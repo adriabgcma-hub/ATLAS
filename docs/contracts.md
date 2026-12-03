@@ -154,6 +154,21 @@ type ConfirmationResponse = Correlation & {
 
 Nunca se debe interpretar la ausencia de respuesta como autorización. Las confirmaciones caducan y se vinculan a un único `requestId`.
 
+Solo piden confirmación las acciones difíciles: `hefesto_terminal` y las
+operaciones de archivo (`hefesto_list_dir`, `hefesto_read_file`,
+`hefesto_write_file`, `hefesto_rename`). Calendario, captura, teclado,
+multimedia, ventanas, apps, sistema y abrir web se ejecutan sin permiso y dejan
+tarjeta de resultado cuando procede. La UI muestra `ATLAS` o `HEFESTO` y, para
+el plan, la etiqueta `plan` en vez del id crudo.
+
+Cuando una tarea encadena dos o más acciones difíciles, el modelo llama primero
+a `atlas_plan` con `{steps: [{tool, arguments}], 2..8}`. El relay valida que
+todas sean herramientas difíciles, muestra una única tarjeta con el resumen de
+cada paso (riesgo máximo `destructive`) y, si se aprueba, guarda la huella
+canónica de los argumentos. Cada paso posterior se ejecuta sin volver a
+preguntar solo si coinciden tool y argumentos; cualquier desviación pide
+confirmación individual. El plan vive en el `job` y muere con la petición.
+
 ## Origen del mensaje
 
 ```ts
@@ -223,8 +238,10 @@ catálogo. La de apps es **una sola** herramienta `hefesto_apps` (`{action, name
 bundleId?, query?}`) con `requiresConfirmation: False` —trivial por adaptador,
 como el eco—: tres acciones en vez de tres herramientas para no multiplicar el
 catálogo que viaja en cada petición. El teclado es `hefesto_keyboard` (`{action,
-text?, combo?}`), con `requiresConfirmation: True` y `planConfirmation: True`:
-cada invocación pasa por su tarjeta y no se abre ninguna confirmación genérica.
+text?, combo?}`), con `requiresConfirmation: False`: valida y ejecuta; la
+tarjeta `tool.result` cuenta el efecto, sin texto. El catálogo incluye además
+`atlas_plan`, que no actúa sobre el Mac: agrupa la aprobación de una cadena de
+pasos difíciles (ver §Confirmaciones).
 
 `hefesto.media` (`{action, count?, level?}`) controla volumen, silencio, brillo
 y reproducción. Volumen y silencio se leen y fijan por **CoreAudio** en el
@@ -238,22 +255,23 @@ sistema. Brillo y reproducción siguen usando teclas de sistema. Acciones:
 `count` 1–10 solo aplica al volumen relativo y al brillo; `level` solo a
 `volume_set`. Resúmenes `Volumen al {n} %`, `Sonido silenciado/activado` y, en
 el fallback por teclas, `Subido/Bajado {n} paso(s) de volumen`. El relay expone
-`hefesto_media` con `requiresConfirmation: True` y `planConfirmation: True`:
-cada invocación válida abre una tarjeta y no hay burbuja. El protocolo sigue en
-v9: `level` y `volume_set` son aditivos y un journal o dispositivo antiguo los
-rechaza con error estable, sin afectar al resto de acciones.
+`hefesto_media` con `requiresConfirmation: False`: valida, ejecuta y deja la
+tarjeta de resultado; no hay burbuja. El protocolo sigue en v9: `level` y
+`volume_set` son aditivos y un journal o dispositivo antiguo los rechaza con
+error estable, sin afectar al resto de acciones.
 
 `hefesto.windows`
 (`{action, app?, title?, index?, x?, y?, width?, height?, place?}`)
 lista y mueve, redimensiona o trae al frente ventanas de apps (estándar,
 diálogos y flotantes). `place` (`left/right/center/maximize`) permite mover sin
-coordenadas. El relay expone `hefesto_windows` con `requiresConfirmation: True`
-y `planConfirmation: True`: `list` no abre tarjeta y cada efecto válido abre
-exactamente una; sin burbuja.
+coordenadas. El relay expone `hefesto_windows` con `requiresConfirmation: False`:
+`list` no deja tarjeta y cada efecto válido deja una tarjeta `tool.result` (no de
+permiso); sin burbuja.
 
-`hefesto.system` (`{action: os|disk|uptime|memory|cpu|battery|network|volumes|processes}`)
-ejecuta consultas de solo lectura por adaptadores fijos. El relay expone
-`hefesto_system` con `requiresConfirmation: False`: sin tarjeta y sin burbuja.
+`hefesto.system` (`{action: os|disk|uptime|memory|cpu|battery|network|volumes|processes}`,
+una por invocación) ejecuta consultas de solo lectura por adaptadores fijos. El
+relay expone `hefesto_system` con `actions` 1–6 y `requiresConfirmation: False`:
+sin tarjeta y sin burbuja.
 
 `hefesto.terminal` (`{program, args}`) ejecuta un binario de **consulta** del
 sistema con argv directo, sin shell: `program` es una ruta absoluta dentro de
@@ -269,15 +287,15 @@ total. Intérpretes (`python3`, `osascript`, `swift`, `node`, `ruby`, `perl`,
 sistema se rechazan **antes** de la tarjeta (relay y dispositivo, defensa en
 profundidad). El relay expone `hefesto_terminal` con
 `requiresConfirmation: True` y `planConfirmation: True`: cada ejecución válida
-abre **exactamente una** tarjeta con el comando exacto y riesgo `destructive`;
-sin burbuja.
+abre **exactamente una** tarjeta con el comando exacto y riesgo `destructive`; si
+el comando coincide con un paso aprobado de `atlas_plan`, no vuelve a preguntar.
+Sin burbuja.
 
 `hefesto.capture` (`{target: screen}`) captura la pantalla, guarda el PNG en
 `~/Documents/Atlas/capturas/` y reconoce su texto en local con Apple Vision. El
-relay expone `hefesto_capture` con `requiresConfirmation: True` y
-`planConfirmation: True`: cada captura válida abre **exactamente una** tarjeta
-con riesgo `external`; sin burbuja. La imagen nunca sale del Mac: al modelo solo
-vuelve el texto reconocido.
+relay expone `hefesto_capture` con `requiresConfirmation: False`: cada captura
+válida deja una tarjeta `tool.result` (no de permiso); sin burbuja. La imagen
+nunca sale del Mac: al modelo solo vuelve el texto reconocido.
 
 `hefesto.open_url` (`{url}`) abre una URL `http`/`https` (≤2048 B, sin controles
 ni espacios y con host) en el navegador por defecto del Mac con `/usr/bin/open`
@@ -475,13 +493,9 @@ directas y nunca se simula el efecto con teclas.
 `hefesto.keyboard` recibe `{action, text?, combo?}` con `action` obligatoria y
 solo `type` o `combo`; según la acción llega `text` o `combo`. La herramienta del
 relay es `hefesto_keyboard` (`{action, text?, combo?}`, `action` requerida) con
-`requiresConfirmation: True` y `planConfirmation: True`: valida la acción y los
-argumentos antes de delegar, y **siempre** abre su propia tarjeta —con el texto
-recortado, que es la superficie de consentimiento—; no hay confirmación genérica
-previa ni se abre tarjeta con argumentos inválidos. La tarjeta llega con riesgo
-`write` y el resumen `Escribir «<texto>» en la app en primer plano` (el texto se
-corta a 120 caracteres más «…» cuando es más largo) o `Pulsar <combo> en la app en
-primer plano`.
+`requiresConfirmation: False`: valida la acción y los argumentos antes de
+delegar y ejecuta directamente, sin tarjeta de permiso ni aviso de Telegram. La
+tarjeta `tool.result` resume el efecto sin incluir el texto.
 
 Límites: `text` no vacío, ≤4096 bytes UTF-8 y sin caracteres de control (saltos de
 línea incluidos). `combo` ≤64 bytes y sigue una gramática cerrada y **autoritativa
@@ -512,16 +526,14 @@ app en primer plano`. Los rechazos son texto estable, sin estado `failed`: `text
 válido (sin saltos de línea ni controles)`, `atajo no válido`, y en el relay antes
 de delegar, `action inválida (type o combo)`, `falta text para type`, `falta combo
 para combo`, `texto no válido (sin saltos de línea ni controles)` y `atajo no
-válido`; una decisión distinta de `allow_once` —denegada o caducada— devuelve
-`denegada por el usuario`.
+válido`.
 
 Privacidad: el texto tecleado nunca se persiste ni se registra. El journal guarda
 solo `textBytes` y `textSha256` en los argumentos redactados, sin `text`, y el
 texto vive únicamente en memoria del relay y del ejecutor del dispositivo para
 entregarlo (y deduplicar entregas); el log del relay omite los argumentos de
-`hefesto_keyboard` y, en el aviso de confirmación, registra la longitud del resumen,
-no su contenido. El aviso de Telegram conserva el texto cuando la petición llegó
-por Telegram (es la misma superficie de consentimiento que la tarjeta). Un tecleo
+`hefesto_keyboard` y registra el resultado solo por longitud. Al no pedir
+confirmación, no hay aviso de Telegram con el texto. Un tecleo
 **no** emite la burbuja `agent: hefesto`: el resumen solo vuelve al modelo, que lo
 narra. El journal trata `hefesto.keyboard` como efecto con contenido: un reinicio
 con la invocación en vuelo (pendiente o despachada) la deja `unknown`, sin
@@ -581,26 +593,28 @@ de permiso del teclado y no se toca nada. Los resúmenes de éxito son
 `Ventana «T» de «App» redimensionada a W×H` y
 `Ventana «T» de «App» traída al frente`.
 
-Visibilidad: `hefesto_windows` usa `requiresConfirmation: True` y
-`planConfirmation: True`; `list` es lectura y no abre tarjeta, y cada efecto
-válido abre **exactamente una** tarjeta con riesgo `write` y resumen
+Visibilidad: `hefesto_windows` usa `requiresConfirmation: False`; `list` es
+lectura y no deja tarjeta, y cada efecto válido deja una tarjeta `tool.result`
+(no una tarjeta de permiso) con resumen
 `Mover la ventana de App a X,Y`, `Mover la ventana de App a la izquierda`
 (según `place`), `Redimensionar la ventana de App a W×H` o
-`Traer al frente la ventana de App`. No hay burbuja `agent: hefesto`. Los títulos de ventana son datos del usuario: el log del relay
-no escribe los argumentos de `hefesto_windows` y registra el resultado solo por
-longitud, así que ningún título sale del Mac por el log. El aviso de Telegram,
-cuando la petición llega por ahí, conserva el resumen de la tarjeta.
+`Traer al frente la ventana de App`. No hay burbuja `agent: hefesto`. Los títulos
+de ventana son datos del usuario: el log del relay no escribe los argumentos de
+`hefesto_windows` y registra el resultado solo por longitud, así que ningún
+título sale del Mac por el log.
 
 ### Sistema
 
-`hefesto.system` recibe `{action}` con `action` obligatoria y solo `os`, `disk`,
-`uptime`, `memory`, `cpu`, `battery`, `network`, `volumes` o `processes`;
-cualquier otra clave se rechaza con `bad_argument` y una acción desconocida con
-`bad_action`. Es una consulta de solo lectura: no ejecuta
-comandos del usuario ni acepta binarios, rutas ni argumentos libres. El relay la
-expone como `hefesto_system` (`{action}`, `action` requerida) con
-`requiresConfirmation: False`, sin tarjeta y sin burbuja; valida la acción y el
-conjunto de claves antes de delegar, y devuelve el texto síncrono al modelo.
+El dispositivo recibe `hefesto.system` con `{action}` (una acción por
+invocación) y solo `os`, `disk`, `uptime`, `memory`, `cpu`, `battery`, `network`,
+`volumes` o `processes`; cualquier otra clave se rechaza con `bad_argument` y
+una acción desconocida con `bad_action`. Es una consulta de solo lectura: no
+ejecuta comandos del usuario ni acepta binarios, rutas ni argumentos libres. El
+relay la expone como `hefesto_system` (`{actions: [...]}`, 1–6) con
+`requiresConfirmation: False`, sin tarjeta y sin burbuja; valida todas las
+acciones y el conjunto de claves antes de delegar, ejecuta una invocación por
+acción y devuelve los textos concatenados al modelo. La salida que vuelve al
+modelo se recorta a 4.000 caracteres.
 
 En el dispositivo, cada acción tiene un adaptador fijo con binario y argumentos
 cerrados: `os` → `/usr/bin/sw_vers`; `disk` → `/bin/df -kH /`; `uptime` →
@@ -622,8 +636,9 @@ Salidas: `{text}` con un encabezado y la salida del binario —
 vacía devuelve `la consulta no devolvió datos`; un fallo de arranque o de
 ejecución se envuelve como `no se pudo consultar el sistema: …` (por ejemplo
 `la consulta no respondió a tiempo (/bin/ps)`). En el relay, antes de delegar,
-los textos estables son `acción inválida (os, disk, uptime, memory, cpu,
-battery, network, volumes o processes)` y `argumentos inválidos (solo action)`. El journal trata `hefesto.system` como
+los textos estables son `actions inválidas (1–6 de: …)`,
+`acción inválida (os, disk, uptime, memory, cpu, battery, network, volumes o
+processes)` y `argumentos inválidos (solo actions)`. El journal trata `hefesto.system` como
 efecto sin contenido y un reinicio con la invocación en vuelo la deja `unknown`,
 sin reejecutarla. El log registra solo la acción en los argumentos y el
 resultado por longitud.
@@ -695,11 +710,10 @@ envuelven como `no se pudo capturar la pantalla: …` (por ejemplo
 `la captura no respondió a tiempo` o
 `el reconocimiento de texto no respondió a tiempo`).
 
-Visibilidad: `hefesto_capture` usa `requiresConfirmation: True` y
-`planConfirmation: True`; cada captura válida abre **exactamente una** tarjeta
-con riesgo `external` y resumen
-`Capturar la pantalla y reconocer texto (la imagen queda en el Mac; el texto
-volverá al modelo)`. No hay burbuja `agent: hefesto`. El journal guarda
+Visibilidad: `hefesto_capture` usa `requiresConfirmation: False`; cada captura
+válida deja una tarjeta `tool.result` (no de permiso) con resumen
+`Capturar la pantalla y reconocer texto`. No hay burbuja `agent: hefesto`. El
+journal guarda
 `{target}` y deja `unknown` una captura en vuelo tras reinicio, sin reentrega; el
 log del relay omite los argumentos y registra el resultado solo por longitud.
 
@@ -759,7 +773,9 @@ exactly-once para efectos externos ni sustituye el consentimiento por acción.
 ### Privacidad
 
 El contenido de una escritura nunca se escribe en logs ni en el journal en disco:
-solo llega al archivo destino al ejecutarse. El ejecutor del dispositivo conserva
+solo llega al archivo destino al ejecutarse. Las escrituras y el terminal siguen
+pidiendo confirmación; el plan de una cadena (`atlas_plan`) no registra sus
+argumentos en el log del relay. El ejecutor del dispositivo conserva
 en memoria las invocaciones completadas —cada una puede incluir hasta 16 KiB de
 contenido de escritura— para deduplicar entregas y responder a un ACK perdido;
 ese contenido muere con el proceso, y el badge de estado solo transporta texto de

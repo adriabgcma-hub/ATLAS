@@ -8,6 +8,10 @@ import type {
  * La ausencia de respuesta nunca autoriza: el cerebro caduca la petición.
  * Solo presenta y recoge la decisión; la ejecuta el cerebro.
  */
+const TOOL_LABELS: Record<string, string> = {
+  atlas_plan: 'plan',
+}
+
 export function ConfirmationPanel({
   items,
   onRespond,
@@ -23,7 +27,7 @@ export function ConfirmationPanel({
         <article key={item.requestId} className="chat-confirm-card">
           <span className="chat-msg-tag">
             {item.toolId.startsWith('hefesto') ? 'HEFESTO' : 'ATLAS'} ·{' '}
-            {item.toolId} · {item.risk.toUpperCase()}
+            {TOOL_LABELS[item.toolId] ?? item.toolId} · {item.risk.toUpperCase()}
           </span>
           <p className="chat-confirm-text">{item.summary}</p>
           <div className="chat-confirm-actions">

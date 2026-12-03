@@ -255,9 +255,12 @@ confirma o deniega, por botón o por texto):
 ## Herramientas (function calling)
 
 El cerebro ofrece el catálogo de `docs/tools.md` al modelo en cada turno
-(máx. 4 turnos). Flujo: `tool_calls` → ejecutar lo legible / pedir
-confirmación lo sensible → respuestas `role: tool` → turno final. El tiempo
-de la confirmación no consume el plazo de la operación (30 s + espera).
+(máx. 8 turnos). Flujo: `tool_calls` → ejecutar lo automático / pedir
+confirmación solo a terminal y archivos → respuestas `role: tool` → turno final.
+Una cadena de 2+ pasos difíciles usa `atlas_plan`: una única aprobación y
+matching exacto de tool y argumentos. El tiempo de la confirmación no consume el
+plazo de la operación (30 s + espera). Se piden varias `tool_calls` en el mismo
+turno (`parallel_tool_calls`) y `hefesto_system` agrupa hasta 6 `actions`.
 
 ### `GET /v1/calendar/calendars`
 
@@ -323,7 +326,9 @@ Hefesto ni delegarle tareas.
 
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_IDS`
 - `GROQ_API_KEY_1..3`, `GROQ_MODEL` (defecto `openai/gpt-oss-120b`),
-  `GROQ_TEMPERATURE` (defecto `0.7`, rango `0..2`)
+  `GROQ_TEMPERATURE` (defecto `0.7`, rango `0..2`),
+  `GROQ_REASONING_EFFORT` (`low`|`medium`|`high`, defecto `low`; ahorra tokens de
+  razonamiento) y `GROQ_MAX_COMPLETION_TOKENS` (defecto `600`, rango `128..4096`)
 - `RELAY_HOST` (defecto IP LAN), `RELAY_PORT` (defecto `8765`),
   `RELAY_DATA_DIR` (defecto `temp/atlas-relay`, dentro del repo),
   `RELAY_CORS_ORIGIN` (vacío = sin CORS; en dev admite lista de orígenes
@@ -340,13 +345,16 @@ Hefesto ni delegarle tareas.
 
 ## Sistema y contexto (Groq)
 
-Cada llamada lleva dos mensajes `system` + historial (últimos 6):
+Cada llamada lleva un `system` fijo + historial (últimos 6) y el contexto
+variable **al final**, adjunto al último mensaje del usuario:
 
-1. **Fijo** (estable entre llamadas → aprovecha caché de prefijo): identidad de
-   Atlas, idioma del usuario, tono cercano sin tutear, concisión, brevedad en
-   Telegram. Sin system prompt no hay nada de esto: pedirlo fue decisión explícita.
-2. **Variable** (separado para no romper la caché): fecha/hora desde
-   `RELAY_TIMEZONE` + canal actual (`Telegram` | `aplicación`).
+1. **Fijo** (estable entre llamadas → caché de prefijo): identidad de Atlas,
+   idioma, tono, concisión, reglas de agenda, apps/webs, ventanas, batching y
+   plan. Sin system prompt no hay nada de esto: pedirlo fue decisión explícita.
+2. **Variable al final**: fecha/hora desde `RELAY_TIMEZONE` + canal actual
+   (`Telegram` | `aplicación`). Se coloca después del historial para no romper
+   la caché del prefijo (sistema + tools + historial). Groq cachea por prefijo
+   exacto y los tokens cacheados no cuentan para los límites del free tier.
 
 La agenda solo entra vía tools (decisión explícita): el calendario está
 conectado al relay, pero el LLM no lo ve hasta que haya herramientas.
@@ -359,5 +367,11 @@ conectado al relay, pero el LLM no lo ve hasta que haya herramientas.
 - Los eventos no sobreviven al reinicio; sesiones y offset de Telegram sí.
 - Groq con 3 claves rotativas (401/403/429/5xx/transporte → siguiente).
   Incidencia conocida: Cloudflare rechaza el UA de urllib → UA propio.
+- Free tier de `gpt-oss-120b` (2026): 30 RPM, 1.000 RPD, 8.000 TPM y 200.000
+  TPD. Las claves de la misma cuenta comparten cuota. El relay reduce el coste
+  con catálogo compacto (~6,5 KB), contexto volátil al final (caché), batching
+  de `hefesto_system`, `parallel_tool_calls`, `reasoning_effort=low` y respuesta
+  directa de un único efecto trivial. `http_429` y `max_turns` devuelven un
+  mensaje útil en vez de una respuesta vacía.
 - Telegram por polling saliente con backoff (5 s→60 s); respuestas por
   `sendMessage` directo, también con la app cerrada.

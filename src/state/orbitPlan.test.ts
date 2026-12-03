@@ -96,6 +96,15 @@ describe('planPhaseOrbit', () => {
     })
   })
 
+  it('el plan de cadena se lee como una acción de Atlas', () => {
+    expect(planPhaseOrbit('executing', 'atlas_plan')).toEqual({
+      key: 'executing:atlas_plan',
+      title: 'Atlas · Plan',
+      detail: '',
+      color: ATLAS_ORBIT_COLOR,
+    })
+  })
+
   it('las tools de calendario se leen como acciones de Atlas', () => {
     expect(planPhaseOrbit('executing', 'calendar_read')).toEqual({
       key: 'executing:calendar_read',

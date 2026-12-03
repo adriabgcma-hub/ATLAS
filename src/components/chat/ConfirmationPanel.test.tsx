@@ -26,6 +26,17 @@ describe('etiqueta de la tarjeta de confirmación', () => {
     expect(html).not.toContain('ATLAS')
   })
 
+  it('nombra el plan de cadena sin mostrar el id crudo', () => {
+    const html = renderToStaticMarkup(
+      <ConfirmationPanel
+        items={[req({ toolId: 'atlas_plan', risk: 'destructive' })]}
+        onRespond={vi.fn()}
+      />,
+    )
+    expect(html).toContain('ATLAS · plan')
+    expect(html).not.toContain('atlas_plan')
+  })
+
   it('mantiene ATLAS para el resto de herramientas', () => {
     const html = renderToStaticMarkup(
       <ConfirmationPanel

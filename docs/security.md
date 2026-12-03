@@ -10,14 +10,25 @@
 
 ## Permisos y confirmaciones
 
-Las herramientas deben declarar su nivel de riesgo y sus permisos requeridos. Las operaciones de escritura, comunicación externa, ejecución de comandos, cambios de configuración y borrado requieren confirmación explícita.
+Las herramientas declaran su nivel de riesgo. **Solo** `hefesto_terminal` y las
+operaciones de archivo (`list_dir`, `read_file`, `write_file`, `rename`) requieren
+confirmación explícita. Calendario, captura de pantalla, teclado, multimedia,
+ventanas, apps, sistema y abrir web se ejecutan sin permiso (decisión del usuario,
+2026-12-02) y dejan tarjeta de resultado cuando procede. Las escrituras siguen
+limitadas a las raíces autorizadas, el terminal a su lista blanca y el calendario
+a `CALDAV_EDIT_CALENDARS`; ninguna confirmación levanta esas listas.
 
-La ausencia de respuesta nunca equivale a autorización. Las confirmaciones deben caducar, estar vinculadas a una única petición y poder rechazarse o cancelarse.
+Una cadena de 2+ pasos de terminal o archivos se aprueba una vez con
+`atlas_plan`. El plan guarda la huella canónica de cada paso y solo autoriza
+coincidencias exactas; una desviación vuelve a pedir confirmación individual.
 
-Para Hefesto rige la matriz de [su plan](./hefesto-plan.md): prohibición > permiso
-individual > plan > adaptador trivial. Crear no permite sobrescribir, un plan no
-permite saltar la confirmación destructiva y no se admite elevación mediante `sudo`.
-Las excepciones triviales están limitadas a las herramientas definidas en el plan.
+La ausencia de respuesta nunca equivale a autorización. Las confirmaciones deben
+caducar, estar vinculadas a una única petición y poder rechazarse o cancelarse.
+
+Para Hefesto rige la matriz de [su plan](./hefesto-plan.md): prohibición >
+autorización individual > plan > adaptador trivial. Crear no permite sobrescribir
+y no se admite elevación mediante `sudo`. Las excepciones triviales están
+limitadas a las herramientas definidas en el plan.
 
 ## Frontera de Hefesto (dispositivo en la app; listener de prueba activo en atlas-hub)
 
@@ -27,8 +38,10 @@ La huella se comprueba al terminar el handshake, antes de procesar HTTP, y un
 certificado no listado se cierra sin respuesta; cada conexión tiene un plazo
 absoluto que la cierra aunque el cliente gotee bytes, para que el trabajo lento
 previo a la autenticación no agote las plazas del listener.
-No hay activación por defecto, downgrade, credenciales en frontend ni ejecución desde
-mensajes de chat. Las entradas y confirmaciones de delegación real están implementadas.
+No hay activación por defecto, downgrade ni credenciales en frontend. Los mensajes
+de chat solo proponen herramientas; la ejecución real vive en la app y pasa por
+la matriz de permisos. Las entradas y confirmaciones de delegación real están
+implementadas.
 
 El ejecutor solo acepta encargos con el dispositivo activo: al arrancar se activa
 solo si no hay una suspensión pendiente; suspender (app, Hub Panel o control remoto)

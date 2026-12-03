@@ -21,8 +21,10 @@ sin permiso adicional.** La revisión de seguridad sustituye al borrador convers
 - Solo actúa con Atlas ejecutándose; ventana oculta sí, proceso terminado no.
   Mac no disponible: rechazar y avisar. Nunca ejecutar encargos viejos al reabrir.
 - App y Telegram, incluidos consentimientos por Telegram ligados a una acción exacta.
-- Operaciones triviales sin aprobación. Plan solo si incluye pasos no triviales;
-  las acciones de confirmación individual siguen preguntando aunque aparezcan en él.
+- Accesibilidad (ventanas, teclado, multimedia), apps, calendario y captura se
+  ejecutan sin aprobación. Solo terminal y operaciones de archivo confirman. Una
+  cadena de 2+ pasos de terminal/archivos se aprueba una vez con `atlas_plan`;
+  los pasos que no coincidan exactamente con el plan se confirman individualmente.
 - Abortar también suspende, invalida consentimientos y exige reactivación manual.
   Mandos: app, atajo local y Hub Panel a través del relay.
 - Accesibilidad requiere habilitación explícita persistida y permisos macOS.
@@ -100,14 +102,16 @@ Precedencia: prohibición > autorización individual > plan > trivial.
 
 | Operación | Política |
 | --- | --- |
-| Información del sistema, multimedia reversible, abrir apps | Trivial por adaptador |
+| Información del sistema, apps, ventanas, teclado, multimedia, abrir web | Trivial por adaptador, sin confirmación |
 | Cierre normal de app | Trivial, sin descartar cambios ni aceptar diálogos de guardado |
-| Crear archivo en raíz autorizada | Plan exacto, creación exclusiva sin truncar destinos |
-| Sobrescribir/mover/renombrar existente, también en zona propia | Plan exacto |
+| Calendario (crear, editar, borrar) | Automático; el servidor limita a calendarios editables |
+| Captura de pantalla + OCR | Automático; la imagen queda en el Mac y solo vuelve el texto |
+| Crear archivo en raíz autorizada | Confirmación + plan exacto, creación exclusiva |
+| Sobrescribir/mover/renombrar existente, también en zona propia | Confirmación + plan exacto |
+| Listar/leer archivos | Confirmación por operación |
+| Terminal de consulta | Lista blanca; tarjeta por ejecución |
+| Cadena de 2+ pasos de terminal/archivos | Un `atlas_plan` aprobado una vez; matching exacto de argumentos |
 | Borrado, cierre forzado, matar procesos del usuario | Individual, identidad revalidada |
-| Capturas, accesibilidad, comunicación externa | Individual y consentimiento de datos |
-| Terminal de consulta | Adaptadores y opciones permitidos |
-| Terminal general | Lista blanca de binarios de consulta; nunca trivial, tarjeta por ejecución |
 | Accesos excluidos o elevación | Rechazo |
 
 Un consentimiento identifica tarea, invocación o versión de plan, argumentos exactos,
@@ -156,13 +160,14 @@ solicitudes**. El servidor deriva identidad y permisos de la conexión TLS.
 | `hefesto.write_file` | `hefesto_write_file` (`mode`) | `{path, content, expectedHash\|null}` | `{text}` resumen |
 | `hefesto.rename` | `hefesto_rename` | `{from, to}` | `{text}` resumen |
 | `hefesto.apps` | `hefesto_apps` (`requiresConfirmation: False`) | `{action, name?, bundleId?, query?}` | `{text}` resumen (`open`/`close`) o `{apps:[{name, bundleId, running}]}` (`list`) |
-| `hefesto.keyboard` | `hefesto_keyboard` (`requiresConfirmation: True`) | `{action, text?, combo?}` | `{text}` resumen |
-| `hefesto.media` | `hefesto_media` (`requiresConfirmation: True`) | `{action, count?, level?}` | `{text}` resumen |
-| `hefesto.windows` | `hefesto_windows` (`requiresConfirmation: True`) | `{action, app?, title?, index?, x?, y?, width?, height?, place?}` | `{text}` resumen o `{windows:[{app, title, x, y, width, height, focused, minimized}]}` (`list_windows`) |
-| `hefesto.system` | `hefesto_system` (`requiresConfirmation: False`) | `{action: os\|disk\|uptime\|memory\|cpu\|battery\|network\|volumes\|processes}` | `{text}` con la salida acotada |
+| `hefesto.keyboard` | `hefesto_keyboard` (`requiresConfirmation: False`) | `{action, text?, combo?}` | `{text}` resumen |
+| `hefesto.media` | `hefesto_media` (`requiresConfirmation: False`) | `{action, count?, level?}` | `{text}` resumen |
+| `hefesto.windows` | `hefesto_windows` (`requiresConfirmation: False`) | `{action, app?, title?, index?, x?, y?, width?, height?, place?}` | `{text}` resumen o `{windows:[{app, title, x, y, width, height, focused, minimized}]}` (`list_windows`) |
+| `hefesto.system` | `hefesto_system` (`requiresConfirmation: False`) | `{actions: [os\|disk\|uptime\|memory\|cpu\|battery\|network\|volumes\|processes], 1..6}` | `{text}` concatenado y acotado |
 | `hefesto.terminal` | `hefesto_terminal` (`requiresConfirmation: True`) | `{program, args}` | `{text}` con la salida acotada |
-| `hefesto.capture` | `hefesto_capture` (`requiresConfirmation: True`) | `{target: screen}` | `{text}` con el nombre del PNG y el texto reconocido |
+| `hefesto.capture` | `hefesto_capture` (`requiresConfirmation: False`) | `{target: screen}` | `{text}` con el nombre del PNG y el texto reconocido |
 | `hefesto.open_url` | `hefesto_open_url` (`requiresConfirmation: False`) | `{url}` http/https ≤2048 B | `{text}` resumen `Abierta la web «host»` |
+| — | `atlas_plan` (relay) | `{steps: [{tool, arguments}], 2..8}` | `plan aprobado (N pasos)` o `denegada por el usuario` |
 | `hefesto.file_info` | — (interna) | `{path}` | `{exists, size\|null, sha256\|null}` o `{text}` si rechaza |
 
 `expectedHash` lo inyecta el relay desde el plan (`file_info`): `null` crea en
@@ -274,14 +279,14 @@ por nombre o bundle con tolerancia a mayúsculas, acentos y erratas leves.
 `move_window` admite `place` (`left`/`right`/`center`/`maximize`) calculado
 sobre el `visibleFrame` de la pantalla que más solapa con la ventana; si no hay
 `place`, exige `x`+`y`. El relay expone `hefesto_windows`
-con `requiresConfirmation: True` y `planConfirmation: True`: `list_windows` no
-abre tarjeta (lectura) y cada efecto válido abre exactamente una; sin burbuja.
+con `requiresConfirmation: False`: `list_windows` no deja tarjeta (lectura) y
+cada efecto válido deja una tarjeta `tool.result`, no de permiso; sin burbuja.
 Los títulos de ventana son datos del usuario y no se registran en el log del
 relay.
 
 `system` solo admite `action` `os`, `disk`, `uptime`, `memory`, `cpu`,
-`battery`, `network`, `volumes` o `processes`; no hay texto ni rutas del
-modelo. Cada acción ejecuta un binario fijo (`/usr/bin/sw_vers`,
+`battery`, `network`, `volumes` o `processes` (una acción por invocación); el
+relay agrupa hasta 6 en `actions`; no hay texto ni rutas del modelo. Cada acción ejecuta un binario fijo (`/usr/bin/sw_vers`,
 `/bin/df -kH /`, `/usr/bin/uptime`, `/usr/bin/vm_stat`,
 `/usr/sbin/sysctl -n vm.loadavg hw.ncpu`, `/usr/bin/pmset -g batt`,
 `/usr/sbin/scutil --nwi`, `/bin/df -kH`, `/bin/ps -Ao pid,comm,pcpu,pmem -r`)
@@ -1106,3 +1111,31 @@ requiere commits; queda pendiente hasta autorización explícita de publicación
   válida y rechazo a sobrescribir sin `--force`) y `hefesto-control status` por
   mTLS devolvió protocolo 9 y `mac-one` (dispositivo suspendido/offline con la
   app cerrada). La carpeta antigua del home se eliminó.
+
+## Ajuste de permisos y coste de tokens (2026-12-02)
+
+Cambio de política decidido por el usuario y aplicado en el relay:
+
+- **Confirman solo** terminal y operaciones de archivo (`list_dir`, `read_file`,
+  `write_file`, `rename`). Calendario, captura, teclado, multimedia y ventanas
+  pasan a ejecución automática; siguen dejando tarjeta `tool.result` cuando
+  procede. `hefesto_system` sigue sin tarjeta.
+- **`atlas_plan`**: una cadena de 2–8 pasos de terminal/archivos se aprueba una
+  sola vez. El plan guarda la huella canónica de cada paso y solo autoriza
+  coincidencias exactas; cualquier desviación vuelve a pedir confirmación
+  individual. Vale igual en app y Telegram.
+- **Tokens**: `SYSTEM_FIXED` baja de 2.128 a 1.473 caracteres y el payload de
+  herramientas de 10.788 a 6.530. El contexto volátil (fecha/hora) va al final
+  del último mensaje para que Groq cachee el prefijo estático (sistema + tools +
+  historial; los tokens cacheados no cuentan para el free tier). `hefesto_system`
+  acepta `actions` 1–6 en una llamada; `parallel_tool_calls` y
+  `reasoning_effort=low` (configurable) reducen turnos y tokens de razonamiento;
+  `max_completion_tokens` queda en 600 por defecto. Un único efecto trivial
+  (`open_url`, apps, media, ventanas, teclado) usa su texto como respuesta sin
+  gastar otro turno. Los resultados que vuelven al modelo se recortan (4.000
+  caracteres en captura, sistema, terminal y calendario) y `http_429`/`max_turns`
+  responden con un mensaje útil en vez de quedar vacíos.
+- **Pruebas**: Python 368 (21 nuevas de permisos, plan, batching y tokens),
+  frontend 75 (2 nuevas de etiqueta del plan), `tsc -b` y `lint` limpios.
+- **Pendiente**: commit, despliegue del relay y verificación en vivo (sonda de
+  solo lectura y medición con `/v1/stats` y `/v1/logs`).

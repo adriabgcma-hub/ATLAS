@@ -374,6 +374,23 @@ la captura real con TCC concedido quedó verificada el 2026-11-08.
       multi-dato; el prompt rutea «agenda/eventos/calendario» a `calendar_read`
       (antes se iba a `hefesto_system` y moría con `max_turns`).
 
+### Permisos, plan y coste de tokens (2026-12-02)
+
+- [x] **Matriz de permisos**: solo `hefesto_terminal` y las operaciones de archivo
+      confirman. Calendario, captura, teclado, multimedia y ventanas pasan a
+      automático; las tarjetas `tool.result` siguen contando los efectos.
+- [x] **`atlas_plan`**: cadenas de 2–8 pasos de terminal/archivos con una sola
+      aprobación y matching exacto de argumentos; una desviación pide confirmación
+      individual. Etiqueta `plan` en la tarjeta y órbita `Atlas · Plan`.
+- [x] **Coste Groq**: `SYSTEM_FIXED` 2.128→1.473 chars y tools 10.788→6.530.
+      Contexto volátil al final para caché de prefijo; `hefesto_system.actions`
+      1–6; `parallel_tool_calls`; `reasoning_effort=low`; `max_completion_tokens`
+      600; respuesta directa de un efecto trivial; topes de resultado y mensajes
+      útiles en `http_429`/`max_turns`.
+- [x] **Pruebas**: Python 368, frontend 75, `tsc -b` y `lint` limpios.
+- [ ] **Pendiente**: commit, `./scripts/deploy-relay.sh` y sonda en vivo de solo
+      lectura midiendo `/v1/stats` y `/v1/logs`.
+
 ## Regla de avance
 
 Cada pieza se considera terminada cuando está implementada, probada, documentada

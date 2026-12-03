@@ -76,18 +76,21 @@ app abierta o cerrada:
   presenta cuando está abierta. El núcleo Rust es transporte (contratos + HTTP),
   sin estado propio.
 
-### Hefesto: base aislada del especialista del Mac
+### Hefesto: especialista del Mac
 
-La primera entrega es solo eco, no control del Mac. `server/hefesto.py` separa el
-journal SQLite y el protocolo mTLS del chat/FIFO/eventos existentes. El listener es
-opcional y comparte proceso con el relay; el HTTP de Atlas no le delega trabajo.
-`crates/atlas-mac` contiene contratos estrictos, cliente HTTPS y ejecutor de eco con
-política local, identidad de instancia, caducidad, deduplicación y suspensión.
+`server/hefesto.py` separa el journal SQLite y el protocolo mTLS del
+chat/FIFO/eventos existentes. El listener es opcional y comparte proceso con el
+relay; `crates/atlas-mac` contiene contratos estrictos, cliente HTTPS y ejecutor
+con política local, identidad de instancia, caducidad, deduplicación y
+suspensión. La app lo enlaza con el runtime nativo (`src-tauri/src/hefesto_*`):
+bucle de latidos, aborto/suspensión, journal y herramientas reales de archivos,
+apps, teclado, multimedia, ventanas, sistema, terminal, captura con OCR y abrir
+URL.
 
-La biblioteca todavía no está enlazada a Tauri: no hay bucle nativo, nuevo proceso,
-control de apps/archivos/terminal ni cambios en UI. La integración del ciclo de vida,
-el aborto local y los controles app/panel preceden a las herramientas reales. Después
-se añadirá delegación no bloqueante; no se amplía la espera del worker FIFO actual.
+La política actual pide confirmación **solo** para terminal y operaciones de
+archivo. Accesibilidad, apps, calendario y captura se ejecutan y dejan tarjeta
+de resultado. Una cadena de 2+ pasos de terminal/archivos se aprueba una vez con
+`atlas_plan` y solo ejecuta pasos cuyos argumentos coincidan exactamente.
 Detalle y puertas de validación en [el plan de Hefesto](./hefesto-plan.md).
 
 ### Hub Panel: app macOS independiente
@@ -130,11 +133,15 @@ Detalle de fases y operación en `panel-app-plan.md` y `atlas-hub.md` §8.
 
 - **Activo**: ventana Tauri transparente, escena WebGL, orbe y órbitas, barra de
   input, panel de conversación, cerebro Python 24/7 (sesiones, Groq con rotación,
-  Telegram con respuesta directa), IPC de eventos, tools de calendario con
-  confirmaciones, Hub Panel (barra de menús, semáforo, reinicio por SSH,
-  notificaciones, autoarranque) y watchdog del relay en `atlas-hub`.
-- **Planificado**: memoria y nuevas herramientas. El registro de herramientas
-  y `calendar_read`/`calendar_write` ya están implementados (`docs/tools.md`).
+  Telegram con respuesta directa), IPC de eventos, tools de calendario, Hefesto
+  real (archivos, apps, teclado, multimedia, ventanas, sistema, terminal,
+  captura y abrir URL), plan de cadenas difíciles, Hub Panel (barra de menús,
+  semáforo, reinicio por SSH, notificaciones, autoarranque) y watchdog del relay
+  en `atlas-hub`. El coste de Groq se contiene con catálogo compacto, caché de
+  prefijo, batching de consultas y `reasoning_effort=low`.
+- **Planificado**: memoria y nuevas herramientas. `calendar_read`/
+  `calendar_write` y el catálogo de Hefesto están implementados
+  (`docs/tools.md`).
 - **Streaming**: revelado progresivo implementado en el frontend (cadencia
   18 ms), no en el servidor.
 - **No activar por defecto**: micrófono, escucha permanente, wake word, TTS y agentes autónomos.

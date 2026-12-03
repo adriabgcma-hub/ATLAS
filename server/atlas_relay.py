@@ -26,6 +26,8 @@ Variables de entorno (valores solo en `.env` local, nunca en Git):
   GROQ_API_KEY_1..3          Claves rotativas. Vacías = stub local explícito.
   GROQ_MODEL                 Modelo (defecto openai/gpt-oss-120b).
   GROQ_TEMPERATURE            Temperatura 0..2 (defecto 0.7).
+  GROQ_REASONING_EFFORT      low|medium|high (defecto low; ahorra tokens).
+  GROQ_MAX_COMPLETION_TOKENS Tope de salida 128..4096 (defecto 600).
   RELAY_TIMEZONE             Zona horaria del contexto (defecto Europe/Madrid).
   RELAY_HOST                 IP de escucha. Vacío = IP LAN autodetectada.
   RELAY_PORT                 Puerto (defecto 8765).
@@ -79,36 +81,27 @@ CAL_CALENDARS_TTL = 300.0
 
 # Sistema fijo (cacheable: no cambia entre llamadas) y contexto variable.
 SYSTEM_FIXED = (
-    "Eres Atlas, un asistente personal que acompaña al usuario desde su servidor. "
-    "Responde siempre en el idioma en que te escriban (por defecto, español). "
-    "Tono cercano pero sin tutear: hable de usted, directo y sin rodeos ni formalismos innecesarios. "
-    "Si no sabes algo, dilo. Conciso por defecto; detalle solo si lo piden. "
-    "Reproduce los nombres propios (calendarios, personas) literalmente, "
-    "sin abreviarlos ni alterarlos. Reporte el resultado de las herramientas "
-    "tal cual, sin reinterpretarlo ni inventar motivos. "
-    "Si el canal actual es Telegram, sé más breve. "
-    "Tienes herramientas de calendario: usa SIEMPRE calendar_read cuando "
-    "pregunten por agenda, eventos o calendario, aunque el mensaje anterior "
-    "hablara de otra cosa; hefesto_system es solo para datos técnicos del Mac "
-    "(CPU, batería, red, discos, procesos) y nunca para agenda, apps ni webs. "
-    "Para abrir algo, decide primero si es una app instalada (hefesto_apps con "
-    "action=open) o una página web (hefesto_open_url con la URL http/https); si "
-    "no está claro cuál de las dos, pregunta al usuario antes de abrir. "
-    "Para ventanas usa hefesto_windows (mover, redimensionar, traer al frente) y "
-    "para apps usa hefesto_apps; el campo app es obligatorio y se pasa tal cual "
-    "lo escriba el usuario, aunque tenga una errata: el Mac resuelve nombres "
-    "parecidos. Para «a la izquierda/derecha/centrar/maximizar» usa place "
-    "(left/right/center/maximize); x e y solo si el usuario da coordenadas. "
-    "Las acciones de accesibilidad y de control del Mac se hacen siempre por la "
-    "vía directa de su herramienta, nunca simuladas con teclas. hefesto_keyboard "
-    "es el último recurso y SOLO se usa si el usuario pide explícitamente "
-    "teclear un texto o pulsar un atajo concreto; nunca la uses para simular "
-    "ventanas, accesibilidad, abrir webs ni otros efectos que otra herramienta "
-    "ya cubra. "
-    "Para cualquier acción que cubra una de tus herramientas (calendario o "
-    "Hefesto), llama la herramienta directamente y deja que la confirmación la "
-    "gestione el sistema con su tarjeta: no pidas permiso tú con palabras. Solo "
-    "abstente de llamar —y dilo— si lo pedido es extremadamente peligroso e "
+    "Eres Atlas, asistente personal en el servidor del usuario. Responde en su "
+    "idioma (por defecto español), de usted, cercano, directo y conciso; amplía "
+    "solo si lo piden. Si no sabes algo, dilo. Reproduce nombres propios "
+    "literalmente y reporta el resultado de las tools sin reinterpretarlo. En "
+    "Telegram sé más breve. "
+    "Agenda: usa SIEMPRE calendar_read para agenda, eventos o calendario; "
+    "hefesto_system es solo para datos técnicos del Mac, nunca para agenda, "
+    "apps ni webs. Para abrir algo, decide si es app (hefesto_apps action=open) "
+    "o web (hefesto_open_url http/https); si no está claro, pregunta. "
+    "Ventanas: hefesto_windows con app tal cual la escriba el usuario (el Mac "
+    "tolera erratas); para izquierda/derecha/centrar/maximizar usa place, y x/y "
+    "solo con coordenadas. Accesibilidad y control del Mac siempre por su "
+    "herramienta directa, nunca simulados con teclas; hefesto_keyboard solo si "
+    "se pide teclear o pulsar un atajo. "
+    "Para varios datos independientes, pide todas las actions en una llamada "
+    "(hefesto_system.actions) o varias tool_calls en el mismo turno. Si una "
+    "tarea necesita 2+ pasos de terminal o archivos, llama primero a atlas_plan "
+    "con la lista exacta y espera la aprobación; no ejecutes esos pasos sueltos. "
+    "Para cualquier acción cubierta por una herramienta, llámala directamente: "
+    "la confirmación la gestiona el sistema con su tarjeta, no pidas permiso con "
+    "palabras. Solo abstente —y dilo— si es extremadamente peligroso e "
     "irreversible y ninguna herramienta lo cubre."
 )
 
@@ -127,6 +120,20 @@ TERMINAL_STATES = {"idle", "cancelled", "completed", "failed"}
 
 CONFIRM_TIMEOUT_S = 300
 MAX_TURNS = 8
+DEFAULT_REASONING_EFFORT = "low"
+DEFAULT_MAX_COMPLETION_TOKENS = 600
+PLAN_MIN_STEPS = 2
+PLAN_MAX_STEPS = 8
+# Pasos que siempre confirman: terminal y operaciones de archivo.
+HARD_TOOLS = ("hefesto_list_dir", "hefesto_read_file", "hefesto_write_file",
+              "hefesto_rename", "hefesto_terminal")
+# Efectos visibles y reversibles: su texto ya sirve como respuesta final.
+DIRECT_REPLY_TOOLS = frozenset(("hefesto_open_url", "hefesto_apps",
+                                "hefesto_media", "hefesto_windows",
+                                "hefesto_keyboard"))
+# Topes de resultado enviado al modelo (el volcado completo vive en el Mac).
+RESULT_LIMITS = {"hefesto_capture": 4000, "hefesto_system": 4000,
+                 "hefesto_terminal": 4000, "calendar_read": 4000}
 
 # Palabras que cuentan como confirmación explícita desde Telegram (texto libre).
 CONFIRM_WORDS = {
@@ -169,34 +176,30 @@ TOOL_DEFS = [
         "id": "calendar_read",
         "risk": "read",
         "requiresConfirmation": False,
-        "description": ("Lee próximos eventos del calendario. Úsala SIEMPRE que "
-                        "pregunten por agenda, eventos o calendario (qué tengo hoy, "
-                        "mañana, esta semana o los próximos días), nunca "
-                        "hefesto_system para eso."),
+        "description": "Lee eventos próximos; úsala para cualquier pregunta de agenda.",
         "schema": {
             "type": "object",
             "properties": {
-                "days": {"type": "integer", "description": "días hacia adelante (1..31)"},
-                "calendar": {"type": "string", "description": "nombre del calendario (opcional)"},
-                "period": {"type": "string", "description": "'next_week' para la semana que viene (lunes a lunes)"},
+                "days": {"type": "integer", "minimum": 1, "maximum": 31},
+                "calendar": {"type": "string"},
+                "period": {"type": "string", "enum": ["next_week"]},
             },
         },
     },
     {
         "id": "calendar_write",
         "risk": "write",
-        "requiresConfirmation": True,
-        "description": ("Crea, actualiza o borra eventos. SOLO en calendarios editables; "
-                        "cualquier otro se rechaza."),
+        "requiresConfirmation": False,
+        "description": "Crea, actualiza o borra eventos solo en calendarios editables.",
         "schema": {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["create", "update", "delete"]},
-                "calendar": {"type": "string", "description": "nombre del calendario"},
-                "uid": {"type": "string", "description": "requerido para update/delete"},
-                "summary": {"type": "string", "description": "título"},
+                "calendar": {"type": "string"},
+                "uid": {"type": "string"},
+                "summary": {"type": "string"},
                 "start": {"type": "string", "description": "YYYY-MM-DD o YYYY-MM-DDTHH:MM"},
-                "end": {"type": "string", "description": "fin (mismo formato)"},
+                "end": {"type": "string"},
                 "description": {"type": "string"},
                 "location": {"type": "string"},
             },
@@ -210,10 +213,7 @@ HEFESTO_TOOL = {
     "id": "hefesto_echo",
     "risk": "external",
     "requiresConfirmation": False,
-    "description": ("Encarga una tarea a Hefesto, el especialista del Mac de Atlas, "
-                    "y vuelve al instante con el estado de la delegación. Si el "
-                    "encargo se acepta, díselo al usuario y no inventes el "
-                    "resultado: llegará aparte como mensaje de Hefesto."),
+    "description": "Encarga una tarea breve a Hefesto; el resultado llega aparte.",
     "schema": {
         "type": "object",
         "properties": {
@@ -229,10 +229,7 @@ HEFESTO_LIST_TOOL = {
     "id": "hefesto_list_dir",
     "risk": "external",
     "requiresConfirmation": True,
-    "description": ("Pide a Hefesto listar un directorio del Mac. Usa una ruta "
-                    "absoluta dentro de las raíces autorizadas (Documents, Desktop, "
-                    "Downloads, Pictures, Music, Movies). Cada listado pide "
-                    "confirmación al usuario."),
+    "description": "Lista un directorio autorizado del Mac (ruta absoluta).",
     "schema": {
         "type": "object",
         "properties": {
@@ -247,11 +244,7 @@ HEFESTO_READ_TOOL = {
     "id": "hefesto_read_file",
     "risk": "external",
     "requiresConfirmation": True,
-    "description": ("Pide a Hefesto leer un archivo de texto del Mac. Usa una ruta "
-                    "absoluta dentro de las raíces autorizadas (Documents, Desktop, "
-                    "Downloads, Pictures, Music, Movies). El contenido saldrá del Mac "
-                    "hacia el modelo, así que cada lectura pide confirmación. "
-                    "Máximo 16 KiB; los binarios se rechazan."),
+    "description": "Lee un archivo de texto autorizado (máx. 16 KiB); el contenido sale del Mac.",
     "schema": {
         "type": "object",
         "properties": {
@@ -269,11 +262,7 @@ HEFESTO_WRITE_TOOL = {
     # El plan (tamaño y hash actuales) se pide dentro de _write_file antes de
     # la tarjeta; _handle_tool_call no debe abrir otra confirmación genérica.
     "planConfirmation": True,
-    "description": ("Crea o sobrescribe un archivo de texto en el Mac con Hefesto. Usa "
-                    "una ruta absoluta dentro de las raíces autorizadas (Documents, "
-                    "Desktop, Downloads, Pictures, Music, Movies). mode=create falla si "
-                    "el archivo existe; mode=overwrite lo reemplaza. Máximo 16 KiB de "
-                    "texto. Cada escritura pide confirmación."),
+    "description": "Crea o sobrescribe un archivo de texto autorizado (máx. 16 KiB).",
     "schema": {
         "type": "object",
         "properties": {
@@ -291,9 +280,7 @@ HEFESTO_RENAME_TOOL = {
     "risk": "write",
     "requiresConfirmation": True,
     "planConfirmation": True,
-    "description": ("Mueve o renombra un archivo en el Mac con Hefesto, dentro de las "
-                    "raíces autorizadas. El destino no puede existir. Cada movimiento "
-                    "pide confirmación."),
+    "description": "Mueve o renombra un archivo autorizado; el destino no puede existir.",
     "schema": {
         "type": "object",
         "properties": {
@@ -308,18 +295,14 @@ HEFESTO_APPS_TOOL = {
     "id": "hefesto_apps",
     "risk": "external",
     "requiresConfirmation": False,
-    "description": ("Gestiona aplicaciones del Mac con Hefesto: action=open lanza una "
-                    "app instalada (por name o bundleId), action=close la cierra de forma "
-                    "suave (sin descartar cambios), action=list enumera apps en ejecución y "
-                    "disponibles (≤30). No abre rutas arbitrarias ni binarios."),
+    "description": "Abre, cierra suavemente o lista apps del Mac (name o bundleId).",
     "schema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["open", "close", "list"],
-                       "description": "open, close o list"},
-            "name": {"type": "string", "description": "nombre visible de la app (open/close)"},
-            "bundleId": {"type": "string", "description": "identificador de bundle (alternativa a name)"},
-            "query": {"type": "string", "description": "filtro opcional para list"},
+            "action": {"type": "string", "enum": ["open", "close", "list"]},
+            "name": {"type": "string"},
+            "bundleId": {"type": "string"},
+            "query": {"type": "string"},
         },
         "required": ["action"],
     },
@@ -328,26 +311,14 @@ HEFESTO_APPS_TOOL = {
 HEFESTO_KEYBOARD_TOOL = {
     "id": "hefesto_keyboard",
     "risk": "external",
-    "requiresConfirmation": True,
-    # La tarjeta la abre _keyboard después de validar, con el texto recortado;
-    # _handle_tool_call no debe abrir otra (ni con argumentos inválidos).
-    "planConfirmation": True,
-    "description": ("Escribe texto o pulsa un atajo en la app en primer plano del Mac con "
-                    "Hefesto. action=type escribe `text` (máx. 4096 bytes, sin saltos de "
-                    "línea ni controles); action=combo pulsa `combo` con la gramática "
-                    "mods+tecla (cmd, shift, alt, ctrl; p. ej. cmd+s). Úsala SOLO cuando el "
-                    "usuario pida explícitamente teclear un texto o pulsar un atajo; para "
-                    "ventanas, apps, accesibilidad, volumen o abrir webs usa su herramienta "
-                    "directa y no simules el efecto con teclas. Cada tecleo pide confirmación."),
+    "requiresConfirmation": False,
+    "description": "Escribe texto o pulsa un atajo solo si se pide explícitamente.",
     "schema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["type", "combo"],
-                       "description": "type escribe texto; combo pulsa un atajo"},
-            "text": {"type": "string",
-                     "description": "texto a escribir (máx. 4096 bytes; sin saltos)"},
-            "combo": {"type": "string",
-                      "description": "atajo mods+tecla (p. ej. cmd+shift+s)"},
+            "action": {"type": "string", "enum": ["type", "combo"]},
+            "text": {"type": "string"},
+            "combo": {"type": "string"},
         },
         "required": ["action"],
     },
@@ -356,26 +327,17 @@ HEFESTO_KEYBOARD_TOOL = {
 HEFESTO_MEDIA_TOOL = {
     "id": "hefesto_media",
     "risk": "external",
-    "requiresConfirmation": True,
-    # La tarjeta la abre _media después de validar; _handle_tool_call no abre otra.
-    "planConfirmation": True,
-    "description": ("Controla el volumen (subir, bajar, fijar un nivel o silenciar), el "
-                    "brillo y la reproducción del Mac con Hefesto. El volumen y el silencio "
-                    "usan el dispositivo de salida real; brillo y reproducción, teclas de "
-                    "sistema. `count` (1–10) solo aplica a volumen relativo y brillo; "
-                    "`level` (0–100) solo a volume_set. Cada acción pide confirmación."),
+    "requiresConfirmation": False,
+    "description": "Volumen, brillo y reproducción del Mac.",
     "schema": {
         "type": "object",
         "properties": {
             "action": {"type": "string",
                        "enum": ["volume_up", "volume_down", "volume_set", "mute",
                                 "brightness_up", "brightness_down", "play_pause",
-                                "next", "previous"],
-                       "description": "acción multimedia"},
-            "count": {"type": "integer", "minimum": 1, "maximum": 10,
-                      "description": "pulsaciones (solo volumen relativo y brillo; por defecto 1)"},
-            "level": {"type": "integer", "minimum": 0, "maximum": 100,
-                      "description": "nivel absoluto de volumen 0–100 (solo volume_set)"},
+                                "next", "previous"]},
+            "count": {"type": "integer", "minimum": 1, "maximum": 10},
+            "level": {"type": "integer", "minimum": 0, "maximum": 100},
         },
         "required": ["action"],
     },
@@ -388,42 +350,20 @@ _WINDOW_PLACES = ("left", "right", "center", "maximize")
 HEFESTO_WINDOWS_TOOL = {
     "id": "hefesto_windows",
     "risk": "external",
-    "requiresConfirmation": True,
-    # La tarjeta la abre _windows después de validar y solo en los efectos;
-    # list es lectura y no la abre. _handle_tool_call no debe abrir otra.
-    "planConfirmation": True,
-    "description": ("Lista, mueve, redimensiona o trae al frente ventanas de apps del Mac "
-                    "con Hefesto. action=list enumera las ventanas (≤30, incluye "
-                    "diálogos, sin confirmación); move necesita app y place "
-                    "(left, right, center o maximize) —o x e y si el usuario da "
-                    "coordenadas—; resize, app, width y height (100–10000); focus, app. "
-                    "`title` concreta por título e `index` (1–99) por orden entre las "
-                    "ventanas de la app. El nombre de la app admite erratas leves: "
-                    "pásalo tal cual lo escriba el usuario. Mover, redimensionar y "
-                    "traer al frente piden confirmación."),
+    "requiresConfirmation": False,
+    "description": "Lista, mueve, redimensiona o enfoca ventanas; app tal cual.",
     "schema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["list", "move", "resize", "focus"],
-                       "description": "list enumera; move, resize y focus actúan"},
-            "app": {"type": "string",
-                    "description": "nombre visible o bundleId (obligatorio salvo en list)"},
-            "title": {"type": "string",
-                      "description": "título de la ventana (exacto y luego contiene)"},
-            "index": {"type": "integer", "minimum": 1, "maximum": 99,
-                      "description": "ventana 1-based entre las de la app"},
-            "place": {"type": "string", "enum": list(_WINDOW_PLACES),
-                      "description": ("colocación relativa para move: left/right ocupan "
-                                      "media pantalla, center conserva el tamaño y "
-                                      "maximize llena el área visible")},
-            "x": {"type": "integer", "minimum": -20000, "maximum": 20000,
-                  "description": "posición horizontal absoluta en puntos"},
-            "y": {"type": "integer", "minimum": -20000, "maximum": 20000,
-                  "description": "posición vertical absoluta en puntos"},
-            "width": {"type": "integer", "minimum": 100, "maximum": 10000,
-                      "description": "ancho en puntos"},
-            "height": {"type": "integer", "minimum": 100, "maximum": 10000,
-                       "description": "alto en puntos"},
+            "action": {"type": "string", "enum": ["list", "move", "resize", "focus"]},
+            "app": {"type": "string", "description": "nombre o bundleId"},
+            "title": {"type": "string"},
+            "index": {"type": "integer", "minimum": 1, "maximum": 99},
+            "place": {"type": "string", "enum": list(_WINDOW_PLACES)},
+            "x": {"type": "integer", "minimum": -20000, "maximum": 20000},
+            "y": {"type": "integer", "minimum": -20000, "maximum": 20000},
+            "width": {"type": "integer", "minimum": 100, "maximum": 10000},
+            "height": {"type": "integer", "minimum": 100, "maximum": 10000},
         },
         "required": ["action"],
     },
@@ -434,19 +374,16 @@ HEFESTO_SYSTEM_TOOL = {
     "risk": "external",
     # Información del sistema: trivial por adaptador, sin tarjeta ni burbuja.
     "requiresConfirmation": False,
-    "description": ("Consulta información de solo lectura del Mac con Hefesto: "
-                    "os (versión de macOS), disk (espacio del volumen raíz), "
-                    "uptime, memory, cpu (carga y núcleos), battery, network "
-                    "(interfaz activa), volumes (todos los volúmenes) y "
-                    "processes (25 procesos con más CPU). Usa adaptadores "
-                    "cerrados; no ejecuta comandos del usuario."),
+    "description": "Datos técnicos del Mac; pide varias actions en una llamada.",
     "schema": {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": list(_SYSTEM_ACTIONS),
-                       "description": "consulta de solo lectura"},
+            "actions": {"type": "array", "items": {"type": "string",
+                                                   "enum": list(_SYSTEM_ACTIONS)},
+                        "minItems": 1, "maxItems": 6,
+                        "description": "consultas de solo lectura"},
         },
-        "required": ["action"],
+        "required": ["actions"],
     },
 }
 
@@ -456,22 +393,12 @@ HEFESTO_TERMINAL_TOOL = {
     "requiresConfirmation": True,
     # La tarjeta la abre _terminal después de validar, con el comando exacto.
     "planConfirmation": True,
-    "description": ("Ejecuta un comando de consulta del Mac con Hefesto mediante argv "
-                    "directo (sin shell). Solo admite una lista blanca de binarios de "
-                    "solo lectura del sistema (por ejemplo /bin/echo, /bin/date, "
-                    "/usr/bin/uname, /bin/df, /usr/bin/uptime, /usr/bin/sw_vers, "
-                    "/usr/bin/whoami, /bin/ps) con ≤32 argumentos; intérpretes, lectores "
-                    "de archivos, red y binarios fuera de las raíces de sistema están "
-                    "rechazados. Cada ejecución pide confirmación mostrando el comando "
-                    "exacto; la salida vuelve al modelo."),
+    "description": "Ejecuta un comando de consulta permitido por argv directo, sin shell.",
     "schema": {
         "type": "object",
         "properties": {
-            "program": {"type": "string",
-                        "description": "ruta absoluta del ejecutable"},
-            "args": {"type": "array", "items": {"type": "string"},
-                     "maxItems": 32,
-                     "description": "argumentos exactos, sin shell"},
+            "program": {"type": "string"},
+            "args": {"type": "array", "items": {"type": "string"}, "maxItems": 32},
         },
         "required": ["program", "args"],
     },
@@ -480,12 +407,8 @@ HEFESTO_TERMINAL_TOOL = {
 HEFESTO_CAPTURE_TOOL = {
     "id": "hefesto_capture",
     "risk": "external",
-    "requiresConfirmation": True,
-    "planConfirmation": True,
-    "description": ("Captura la pantalla del Mac con Hefesto y reconoce su texto en local "
-                    "(Apple Vision). La imagen se guarda en ~/Documents/Atlas/capturas y no "
-                    "sale del Mac; solo el texto reconocido vuelve al modelo. Cada captura "
-                    "pide confirmación."),
+    "requiresConfirmation": False,
+    "description": "Captura la pantalla y devuelve el texto reconocido (OCR local).",
     "schema": {
         "type": "object",
         "properties": {
@@ -502,10 +425,7 @@ HEFESTO_OPEN_URL_TOOL = {
     # Como abrir una app: visible y reversible, sin tarjeta previa. La tarjeta
     # de resultado la emite _handle_tool_call al terminar (efecto).
     "requiresConfirmation": False,
-    "description": ("Abre una URL http o https en el navegador por defecto del Mac con "
-                    "Hefesto. Úsala cuando te pidan abrir una página web (no una app). "
-                    "Si no está claro si se refiere a una app instalada o a una web, "
-                    "pregunta antes de abrir."),
+    "description": "Abre una URL http/https en el navegador por defecto.",
     "schema": {
         "type": "object",
         "properties": {
@@ -516,11 +436,33 @@ HEFESTO_OPEN_URL_TOOL = {
     },
 }
 
+ATLAS_PLAN_TOOL = {
+    "id": "atlas_plan",
+    "risk": "destructive",
+    "requiresConfirmation": False,
+    "description": "Propón un plan para 2+ pasos de terminal o archivos; espera aprobación.",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "steps": {"type": "array", "minItems": PLAN_MIN_STEPS,
+                      "maxItems": PLAN_MAX_STEPS,
+                      "items": {"type": "object",
+                                "properties": {
+                                    "tool": {"type": "string",
+                                             "enum": list(HARD_TOOLS)},
+                                    "arguments": {"type": "object"},
+                                },
+                                "required": ["tool", "arguments"]}},
+        },
+        "required": ["steps"],
+    },
+}
+
 HEFESTO_TOOLS = [HEFESTO_TOOL, HEFESTO_LIST_TOOL, HEFESTO_READ_TOOL,
                  HEFESTO_WRITE_TOOL, HEFESTO_RENAME_TOOL, HEFESTO_APPS_TOOL,
                  HEFESTO_KEYBOARD_TOOL, HEFESTO_MEDIA_TOOL, HEFESTO_WINDOWS_TOOL,
                  HEFESTO_SYSTEM_TOOL, HEFESTO_TERMINAL_TOOL, HEFESTO_CAPTURE_TOOL,
-                 HEFESTO_OPEN_URL_TOOL]
+                 HEFESTO_OPEN_URL_TOOL, ATLAS_PLAN_TOOL]
 
 # Traducción de las acciones del modelo a las del wire v7 de ventanas (valores
 # distintos de hefesto.apps para que el enum untagged del dispositivo no confunda).
@@ -593,6 +535,73 @@ def format_event_label(event: dict, timezone: str) -> str:
 
 def counted_steps(count) -> bool:
     return type(count) is int and count > 1
+
+
+def plan_key(arguments: dict) -> str:
+    """Huella canónica de los argumentos de un paso del plan."""
+    return json.dumps(arguments, sort_keys=True, ensure_ascii=False,
+                      separators=(",", ":"))
+
+
+def compose_messages(history: list[dict], context: str) -> list[dict]:
+    """Sistema fijo primero y contexto volátil al final (caché de prefijo).
+
+    El bloque con fecha/hora cambia entre peticiones; si fuera delante rompería
+    la caché de Groq de todo el prefijo (sistema + tools + historial).
+    """
+    messages = [{"role": "system", "content": SYSTEM_FIXED}]
+    messages.extend(history[-MAX_HISTORY:])
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index]["role"] == "user":
+            copy = dict(messages[index])
+            copy["content"] = f"{copy['content']}\n\n{context}"
+            messages[index] = copy
+            return messages
+    messages.append({"role": "user", "content": context})
+    return messages
+
+
+def direct_reply(calls: list | None, result: str, status: str) -> str | None:
+    """Respuesta final directa para un único efecto trivial ya ejecutado."""
+    if status != "succeeded" or not calls or len(calls) != 1:
+        return None
+    function = calls[0].get("function", {}) if isinstance(calls[0], dict) else {}
+    name = function.get("name")
+    if name not in DIRECT_REPLY_TOOLS:
+        return None
+    try:
+        args = json.loads(function.get("arguments") or "{}")
+    except (ValueError, TypeError):
+        args = {}
+    if (name in ("hefesto_apps", "hefesto_windows") and isinstance(args, dict)
+            and args.get("action") == "list"):
+        return None
+    text = str(result or "").strip()
+    return text or None
+
+
+def completion_error_text(error: str | None) -> str:
+    """Mensaje útil para errores que antes terminaban con respuesta vacía."""
+    if error == "http_429":
+        return ("El proveedor de IA está limitado ahora mismo. "
+                "Inténtalo de nuevo en un minuto.")
+    if error == "max_turns":
+        return ("No pude completar la tarea dentro del límite de pasos; "
+                "prueba a dividirla en partes.")
+    return ""
+
+
+def cap_tool_result(name: str, result: str) -> str:
+    """Recorta el resultado que vuelve al modelo; el completo queda en el Mac."""
+    limit = RESULT_LIMITS.get(name)
+    text = str(result or "")
+    if limit and len(text) > limit:
+        return text[:limit] + "\n… (recortado)"
+    return text
+
+
+def normalize_reasoning_effort(value) -> str:
+    return value if value in ("low", "medium", "high") else DEFAULT_REASONING_EFFORT
 
 
 def tool_payload(defs: list[dict] = TOOL_DEFS) -> list[dict]:
@@ -681,7 +690,7 @@ def should_show_tool_card(name: str, args: dict, status: str) -> bool:
     if status != "succeeded":
         return True
     if name in ("calendar_read", "hefesto_system", "hefesto_list_dir",
-                "hefesto_read_file"):
+                "hefesto_read_file", "atlas_plan"):
         return False
     if name in ("hefesto_apps", "hefesto_windows") and args.get("action") == "list":
         return False
@@ -690,6 +699,8 @@ def should_show_tool_card(name: str, args: dict, status: str) -> bool:
 
 def tool_card_summary(name: str, args: dict) -> str:
     """Resumen seguro para el chat: sin rutas, contenido ni comandos."""
+    if name == "atlas_plan":
+        return "Plan"
     if name == "calendar_write":
         action = {"create": "Crear evento", "update": "Modificar evento",
                   "delete": "Borrar evento"}.get(str(args.get("action", "")),
@@ -865,6 +876,18 @@ def read_env() -> dict:
         fail_config(f"GROQ_TEMPERATURE no es un número: {temp_raw!r}")
     if not 0.0 <= temperature <= 2.0:
         fail_config(f"GROQ_TEMPERATURE fuera de rango 0..2: {temp_raw!r}")
+    effort_raw = os.environ.get("GROQ_REASONING_EFFORT", "").strip().lower() \
+        or DEFAULT_REASONING_EFFORT
+    if effort_raw not in ("low", "medium", "high"):
+        fail_config(f"GROQ_REASONING_EFFORT inválido: {effort_raw!r} "
+                    "(low, medium o high)")
+    tokens_raw = os.environ.get("GROQ_MAX_COMPLETION_TOKENS", "").strip()
+    try:
+        max_tokens = int(tokens_raw) if tokens_raw else DEFAULT_MAX_COMPLETION_TOKENS
+    except ValueError:
+        fail_config(f"GROQ_MAX_COMPLETION_TOKENS no es un número: {tokens_raw!r}")
+    if not 128 <= max_tokens <= 4096:
+        fail_config(f"GROQ_MAX_COMPLETION_TOKENS fuera de rango 128..4096: {max_tokens}")
     timezone_name = os.environ.get("RELAY_TIMEZONE", "").strip() or DEFAULT_TIMEZONE
     try:
         zoneinfo.ZoneInfo(timezone_name)
@@ -881,6 +904,8 @@ def read_env() -> dict:
         "groq_keys": groq_keys,
         "groq_model": model,
         "groq_temperature": temperature,
+        "groq_reasoning_effort": effort_raw,
+        "groq_max_completion_tokens": max_tokens,
         "timezone": timezone_name,
         "caldav_user": os.environ.get("CALDAV_USERNAME", "").strip(),
         "caldav_password": os.environ.get("CALDAV_APP_PASSWORD", "").strip(),
@@ -1442,6 +1467,59 @@ class Brain:
     def _tool_def(self, tool_id: str) -> dict | None:
         return next((t for t in self.tool_defs() if t["id"] == tool_id), None)
 
+    def _plan_steps(self, args: dict) -> tuple[list[dict] | None, str | None]:
+        """Valida el plan: 2–8 pasos y solo herramientas de terminal/archivos."""
+        steps = args.get("steps")
+        if not isinstance(steps, list) or not (
+                PLAN_MIN_STEPS <= len(steps) <= PLAN_MAX_STEPS):
+            return None, f"plan inválido ({PLAN_MIN_STEPS}–{PLAN_MAX_STEPS} pasos)"
+        clean = []
+        for step in steps:
+            if not isinstance(step, dict):
+                return None, "paso inválido"
+            tool = step.get("tool")
+            arguments = step.get("arguments")
+            if tool not in HARD_TOOLS:
+                return None, f"paso no permitido ({tool})"
+            if not isinstance(arguments, dict):
+                return None, f"argumentos inválidos en {tool}"
+            clean.append({"tool": tool, "arguments": arguments})
+        return clean, None
+
+    def _plan(self, job: dict, args: dict) -> str:
+        """Aprueba de una vez una cadena de pasos difíciles (app y Telegram)."""
+        steps, error = self._plan_steps(args)
+        if error is not None:
+            return error
+        summaries = []
+        risk = "write"
+        for step in steps:
+            text, step_risk = self._confirm_summary(step["tool"], step["arguments"])
+            summaries.append(text)
+            if step_risk == "destructive":
+                risk = "destructive"
+        summary = ("Plan: " + " → ".join(summaries), risk)
+        job["deadline"] = max(job["deadline"],
+                              time.monotonic() + CONFIRM_TIMEOUT_S + 60)
+        if self.ask_confirmation(job["request_id"], job["session_id"],
+                                 "atlas_plan", args, chat_id=job.get("chat_id"),
+                                 summary=summary) != "allow_once":
+            return "denegada por el usuario"
+        job["plan"] = [{"tool": step["tool"],
+                        "key": plan_key(step["arguments"]),
+                        "used": False} for step in steps]
+        return f"plan aprobado ({len(steps)} pasos)"
+
+    def _plan_match(self, job: dict, tool_id: str, args: dict) -> bool:
+        """Consume un paso aprobado solo si coincide tool y argumentos exactos."""
+        key = plan_key(args)
+        for step in job.get("plan") or []:
+            if (not step.get("used") and step.get("tool") == tool_id
+                    and step.get("key") == key):
+                step["used"] = True
+                return True
+        return False
+
     def _resolve_calendar(self, name: str) -> dict | None:
         """Calendario por nombre (insensible a mayúsculas/espacios) o por id."""
         if not name:
@@ -1458,6 +1536,8 @@ class Brain:
 
     def execute_tool(self, tool_id: str, args: dict, job: dict) -> str:
         """Ejecuta una herramienta. Devuelve texto para el modelo."""
+        if tool_id == "atlas_plan":
+            return self._plan(job, args)
         if tool_id == "hefesto_echo":
             return self._delegate_echo(job, args)
         if tool_id == "hefesto_list_dir":
@@ -1674,12 +1754,14 @@ class Brain:
             expected = info["sha256"]
             summary = (f"Sobrescribir «{path}» (actual {info['size']} B, "
                        f"sha256 {expected[:12]}… → nuevo {size} B)", "write")
-        # El tiempo del usuario no consume el plazo de la operación.
-        job["deadline"] = time.monotonic() + CONFIRM_TIMEOUT_S + 60
-        if self.ask_confirmation(job["request_id"], job["session_id"],
-                                 "hefesto_write_file", args,
-                                 chat_id=job.get("chat_id"), summary=summary) != "allow_once":
-            return "denegada por el usuario"
+        if not self._plan_match(job, "hefesto_write_file", args):
+            # El tiempo del usuario no consume el plazo de la operación.
+            job["deadline"] = time.monotonic() + CONFIRM_TIMEOUT_S + 60
+            if self.ask_confirmation(job["request_id"], job["session_id"],
+                                     "hefesto_write_file", args,
+                                     chat_id=job.get("chat_id"),
+                                     summary=summary) != "allow_once":
+                return "denegada por el usuario"
         result = self._delegate("hefesto.write_file", job, {
             "path": path, "content": content, "expectedHash": expected})
         if result.startswith("Escrito «"):
@@ -1704,11 +1786,13 @@ class Brain:
             return "el destino ya existe"
         summary = (f"Mover «{source}» → «{target}» ({info['size']} B, "
                    f"sha256 {info['sha256'][:12]}…)", "write")
-        job["deadline"] = time.monotonic() + CONFIRM_TIMEOUT_S + 60
-        if self.ask_confirmation(job["request_id"], job["session_id"],
-                                 "hefesto_rename", args,
-                                 chat_id=job.get("chat_id"), summary=summary) != "allow_once":
-            return "denegada por el usuario"
+        if not self._plan_match(job, "hefesto_rename", args):
+            job["deadline"] = time.monotonic() + CONFIRM_TIMEOUT_S + 60
+            if self.ask_confirmation(job["request_id"], job["session_id"],
+                                     "hefesto_rename", args,
+                                     chat_id=job.get("chat_id"),
+                                     summary=summary) != "allow_once":
+                return "denegada por el usuario"
         result = self._delegate("hefesto.rename", job, {"from": source, "to": target})
         if result.startswith("Movido «") or result.startswith("Escrito «"):
             self._hefesto_note(job["session_id"], result)
@@ -1797,15 +1881,7 @@ class Brain:
             if len(combo.encode("utf-8")) > 64 or not _KEYBOARD_COMBO_RE.fullmatch(combo):
                 return "atajo no válido"
             arguments = {"action": "combo", "combo": combo}
-        # La tarjeta solo se abre con argumentos ya validados y sin burbuja: el
-        # texto tecleado no debe replicarse. El tiempo del usuario no consume
-        # el plazo de la operación (igual que escritura y renombrado).
-        job["deadline"] = time.monotonic() + CONFIRM_TIMEOUT_S + 60
-        summary = self._confirm_summary("hefesto_keyboard", args)
-        if self.ask_confirmation(job["request_id"], job["session_id"],
-                                 "hefesto_keyboard", args,
-                                 chat_id=job.get("chat_id"), summary=summary) != "allow_once":
-            return "denegada por el usuario"
+        # Accesibilidad: se ejecuta sin permiso; el texto tecleado no se registra.
         invocation_id, error = self._hefesto_submit("hefesto.keyboard", job, arguments)
         if error is not None:
             return error
@@ -1843,13 +1919,7 @@ class Brain:
                 if "count" in args:
                     return "count no aplica a esta acción"
                 arguments = {"action": action}
-        # El tiempo del usuario no consume el plazo de la operación.
-        job["deadline"] = time.monotonic() + CONFIRM_TIMEOUT_S + 60
-        summary = self._confirm_summary("hefesto_media", arguments)
-        if self.ask_confirmation(job["request_id"], job["session_id"],
-                                 "hefesto_media", arguments,
-                                 chat_id=job.get("chat_id"), summary=summary) != "allow_once":
-            return "denegada por el usuario"
+        # Accesibilidad: se ejecuta sin permiso.
         invocation_id, error = self._hefesto_submit("hefesto.media", job, arguments)
         if error is not None:
             return error
@@ -1921,14 +1991,7 @@ class Brain:
                 if type(value) is not int or not 100 <= value <= 10000:
                     return "width/height fuera de rango (100–10000)"
                 arguments[key] = value
-        # La tarjeta solo se abre con argumentos ya validados y sin burbuja.
-        # El tiempo del usuario no consume el plazo de la operación.
-        job["deadline"] += CONFIRM_TIMEOUT_S + 60
-        summary = self._confirm_summary("hefesto_windows", args)
-        if self.ask_confirmation(job["request_id"], job["session_id"],
-                                 "hefesto_windows", arguments,
-                                 chat_id=job.get("chat_id"), summary=summary) != "allow_once":
-            return "denegada por el usuario"
+        # Accesibilidad: se ejecuta sin permiso.
         invocation_id, error = self._hefesto_submit("hefesto.windows", job, arguments)
         if error is not None:
             return error
@@ -1938,33 +2001,48 @@ class Brain:
         return str(output.get("text") or "")
 
     def _system(self, job: dict, args: dict) -> str:
-        """Consulta del sistema: solo lectura, sin tarjeta ni burbuja."""
-        action = args.get("action")
-        if type(action) is not str or action not in _SYSTEM_ACTIONS:
+        """Consulta del sistema: varias acciones en una sola llamada."""
+        actions = args.get("actions")
+        if actions is None and "action" in args:
+            actions = [args["action"]]
+        if set(args) - {"actions", "action"}:
+            return "argumentos inválidos (solo actions)"
+        if actions is None:
             return f"acción inválida ({_SYSTEM_ACTIONS_TEXT})"
-        if set(args) != {"action"}:
-            return "argumentos inválidos (solo action)"
-        invocation_id, error = self._hefesto_submit(
-            "hefesto.system", job, {"action": action})
-        if error is not None:
-            return error
-        output = self._hefesto_wait(invocation_id, job, 10.0)
-        if isinstance(output, str):
-            return output
-        return str(output.get("text") or "")
+        if not isinstance(actions, list) or not 1 <= len(actions) <= 6:
+            return f"actions inválidas (1–6 de: {_SYSTEM_ACTIONS_TEXT})"
+        for action in actions:
+            if type(action) is not str or action not in _SYSTEM_ACTIONS:
+                return f"acción inválida ({_SYSTEM_ACTIONS_TEXT})"
+        # Cada invocación del dispositivo puede tardar; el plazo se amplía.
+        job["deadline"] = max(job["deadline"],
+                              time.monotonic() + 10.0 * len(actions) + 30)
+        texts = []
+        for action in actions:
+            invocation_id, error = self._hefesto_submit(
+                "hefesto.system", job, {"action": action})
+            if error is not None:
+                return error
+            output = self._hefesto_wait(invocation_id, job, 10.0)
+            if isinstance(output, str):
+                return output
+            texts.append(str(output.get("text") or ""))
+        return "\n".join(text for text in texts if text)
 
     def _terminal(self, job: dict, args: dict) -> str:
         """Terminal general por argv directo, con tarjeta por invocación."""
         arguments, error = _terminal_arguments(args)
         if error is not None:
             return error
-        # El tiempo del usuario no consume el plazo de la operación.
-        job["deadline"] += CONFIRM_TIMEOUT_S + 60
-        summary = self._confirm_summary("hefesto_terminal", arguments)
-        if self.ask_confirmation(job["request_id"], job["session_id"],
-                                 "hefesto_terminal", arguments,
-                                 chat_id=job.get("chat_id"), summary=summary) != "allow_once":
-            return "denegada por el usuario"
+        if not self._plan_match(job, "hefesto_terminal", args):
+            # El tiempo del usuario no consume el plazo de la operación.
+            job["deadline"] += CONFIRM_TIMEOUT_S + 60
+            summary = self._confirm_summary("hefesto_terminal", arguments)
+            if self.ask_confirmation(job["request_id"], job["session_id"],
+                                     "hefesto_terminal", arguments,
+                                     chat_id=job.get("chat_id"),
+                                     summary=summary) != "allow_once":
+                return "denegada por el usuario"
         invocation_id, error = self._hefesto_submit("hefesto.terminal", job, arguments)
         if error is not None:
             return error
@@ -1980,12 +2058,6 @@ class Brain:
             return "acción inválida (screen)"
         if set(args) != {"target"}:
             return "argumentos inválidos (solo target)"
-        job["deadline"] += CONFIRM_TIMEOUT_S + 60
-        summary = self._confirm_summary("hefesto_capture", {"target": target})
-        if self.ask_confirmation(job["request_id"], job["session_id"],
-                                 "hefesto_capture", {"target": target},
-                                 chat_id=job.get("chat_id"), summary=summary) != "allow_once":
-            return "denegada por el usuario"
         invocation_id, error = self._hefesto_submit(
             "hefesto.capture", job, {"target": target})
         if error is not None:
@@ -2413,12 +2485,22 @@ class Brain:
         keys = self.cfg["groq_keys"]
         if not keys:
             return (None, None, "no_keys", None)
+        try:
+            max_tokens = int(self.cfg.get("groq_max_completion_tokens",
+                                          DEFAULT_MAX_COMPLETION_TOKENS))
+        except (TypeError, ValueError):
+            max_tokens = DEFAULT_MAX_COMPLETION_TOKENS
+        max_tokens = max(128, min(4096, max_tokens))
         body = json.dumps({
             "model": self.cfg["groq_model"],
             "temperature": self.cfg["groq_temperature"],
             "messages": messages,
             "tools": tool_payload(self.tool_defs()),
             "tool_choice": "auto",
+            "parallel_tool_calls": True,
+            "reasoning_effort": normalize_reasoning_effort(
+                self.cfg.get("groq_reasoning_effort")),
+            "max_completion_tokens": max_tokens,
         }).encode("utf-8")
         last_err = "unknown"
         for index, key in enumerate(keys):
@@ -2504,10 +2586,23 @@ class Brain:
                 self._push_state(session["id"], request_id, "completed")
             else:
                 session["state"] = "failed"
-                self._save_sessions()
+                if text:
+                    # Un error con explicación (429, max_turns) no queda vacío.
+                    session["messages"].append({
+                        "requestId": request_id, "sessionId": session["id"],
+                        "role": "assistant", "content": text, "source": "local",
+                        "timestamp": utc_now(),
+                    })
+                    session["messages"] = session["messages"][-STORE_HISTORY:]
+                    self._save_sessions()
+                    self._push_message(session["id"], request_id, "assistant",
+                                       text, "local")
+                else:
+                    self._save_sessions()
                 self._push_state(session["id"], request_id, "failed", error)
             if job["source"] == "telegram" and job.get("chat_id") is not None:
-                reply = text if error is None else "Lo siento, ahora mismo no puedo responder."
+                reply = (text if text
+                         else "Lo siento, ahora mismo no puedo responder.")
                 telegram_reply = (job["chat_id"], reply[:MAX_CONTENT_LEN])
             else:
                 telegram_reply = None
@@ -2522,7 +2617,7 @@ class Brain:
         # o los títulos de ventana nunca se registra.
         logged = ("" if function.get("name") in
                   ("hefesto_write_file", "hefesto_keyboard", "hefesto_windows",
-                   "hefesto_terminal", "hefesto_open_url")
+                   "hefesto_terminal", "hefesto_open_url", "atlas_plan")
                   else str(function.get("arguments") or "")[:300])
         dlog(self, "TOOL", f"call tool={function.get('name')} args={logged} request={job.get('request_id')}")
         try:
@@ -2540,7 +2635,8 @@ class Brain:
             self._push_tool_result(job["session_id"], job["request_id"], name,
                                    tool_card_summary(name, args), "cancelled")
             return "cancelada a mitad de turno"
-        if tool["requiresConfirmation"] and not tool.get("planConfirmation"):
+        if (tool["requiresConfirmation"] and not tool.get("planConfirmation")
+                and not self._plan_match(job, name, args)):
             # El tiempo del usuario no consume el plazo de la operación.
             job["deadline"] = time.monotonic() + CONFIRM_TIMEOUT_S + 60
             decision = self.ask_confirmation(job["request_id"], job["session_id"],
@@ -2559,7 +2655,7 @@ class Brain:
         if should_show_tool_card(name, args, status):
             self._push_tool_result(job["session_id"], job["request_id"], name,
                                    tool_card_summary(name, args), status)
-        return result
+        return cap_tool_result(name, result)
 
     def _process(self, job: dict) -> None:
         request_id = job["request_id"]
@@ -2582,11 +2678,9 @@ class Brain:
                            None, usage={"prompt": 0, "completion": 0,
                                         "total": 0, "calls": 0})
             return
-        messages: list[dict] = [
-            {"role": "system", "content": SYSTEM_FIXED},
-            {"role": "system", "content": self._context_block(channel)},
-        ]
-        messages.extend(history[-MAX_HISTORY:])
+        # Prefijo estático (sistema + tools + historial) y contexto volátil al
+        # final: así Groq puede cachear el prefijo entre peticiones.
+        messages = compose_messages(history, self._context_block(channel))
         usage_total = {"prompt": 0, "completion": 0, "total": 0, "calls": 0}
         for turn in range(MAX_TURNS):
             dlog(self, "PROCESS", f"turn {turn+1}/{MAX_TURNS} request={request_id}")
@@ -2596,7 +2690,8 @@ class Brain:
                     usage_total[key] += usage[key]
             if error is not None:
                 dlog(self, "PROCESS", f"groq error={error} request={request_id}")
-                self._complete(request_id, job, "", error, usage_total)
+                self._complete(request_id, job, completion_error_text(error),
+                               error, usage_total)
                 return
             if not calls:
                 dlog(self, "PROCESS", f"final response len={len(content or '')} request={request_id}")
@@ -2615,8 +2710,17 @@ class Brain:
                                    f"request={request_id}")
                 messages.append({"role": "tool", "tool_call_id": call_id,
                                  "content": result})
+            # Un único efecto trivial ya trae su respuesta: no gastes otro turno.
+            if len(calls) == 1:
+                reply = direct_reply(calls, result, tool_result_status(result))
+                if reply is not None:
+                    dlog(self, "PROCESS",
+                         f"direct reply len={len(reply)} request={request_id}")
+                    self._complete(request_id, job, reply, None, usage_total)
+                    return
         dlog(self, "PROCESS", f"max turns reached request={request_id}")
-        self._complete(request_id, job, "", "max_turns", usage_total)
+        self._complete(request_id, job, completion_error_text("max_turns"),
+                       "max_turns", usage_total)
 
     # -- Telegram --------------------------------------------------------
     def _telegram_call(self, method: str, payload: dict, timeout: int) -> dict:

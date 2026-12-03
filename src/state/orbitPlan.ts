@@ -17,6 +17,7 @@ export const HEFESTO_ORBIT_COLOR = '#A78BFA'
 const ATLAS_PHASES: Record<string, string> = {
   calendar_read: 'Atlas · Consultando calendario',
   calendar_write: 'Atlas · Editando calendario',
+  atlas_plan: 'Atlas · Plan',
 }
 
 const HEFESTO_PHASES: Record<string, string> = {

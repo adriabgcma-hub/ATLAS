@@ -935,21 +935,21 @@ class KeyboardFlowTests(unittest.TestCase):
         self.brain._hefesto_journal = self.journal
         self.brain._hefesto_device = "mac-one"
 
-    def test_catalogo_expone_teclado_con_tarjeta(self):
+    def test_catalogo_expone_teclado_sin_tarjeta(self):
         tool = next(t for t in self.brain.tool_defs() if t["id"] == "hefesto_keyboard")
-        self.assertTrue(tool["requiresConfirmation"])
+        self.assertFalse(tool["requiresConfirmation"])
+        self.assertNotIn("planConfirmation", tool)
         self.assertEqual(tool["schema"]["properties"]["action"]["enum"], ["type", "combo"])
 
-    def test_type_pide_tarjeta_y_devuelve_resumen(self):
+    def test_type_no_pide_tarjeta_y_devuelve_texto(self):
         self.journal.accept("inv-kbd")
         self.journal.outcomes["inv-kbd"] = {"state": "succeeded",
                                             "output": {"text": "Escrito 4 caracteres en «TextEdit»"}}
-        with mock.patch.object(self.brain, "ask_confirmation", return_value="allow_once") as ask:
+        with mock.patch.object(self.brain, "ask_confirmation") as ask:
             result = self.brain.execute_tool(
                 "hefesto_keyboard", {"action": "type", "text": "hola"}, JOB)
         self.assertEqual(result, "Escrito 4 caracteres en «TextEdit»")
-        self.assertEqual(ask.call_args.kwargs["summary"],
-                         ("Escribir «hola» en la app en primer plano", "write"))
+        ask.assert_not_called()
         self.assertEqual(self.journal.submits[0]["toolId"], "hefesto.keyboard")
         self.assertEqual(self.journal.submits[0]["arguments"], {"action": "type", "text": "hola"})
 
@@ -1002,8 +1002,8 @@ class KeyboardFlowTests(unittest.TestCase):
         with mock.patch.object(self.brain, "ask_confirmation", return_value="allow_once") as ask, \
                 mock.patch("atlas_relay.dlog") as log:
             self.brain._handle_tool_call(JOB, call)
-        # Una llamada válida abre exactamente una tarjeta (invariante del plan).
-        self.assertEqual(ask.call_count, 1)
+        # El teclado ya no pide permiso; el texto sigue sin llegar al log.
+        ask.assert_not_called()
         joined = " ".join(str(c) for c in log.call_args_list)
         self.assertNotIn("secreto", joined)
 
@@ -1018,7 +1018,7 @@ class KeyboardFlowTests(unittest.TestCase):
         ask.assert_not_called()
         self.assertEqual(self.journal.submits, [])
 
-    def test_telegram_no_filtra_el_texto_al_log(self):
+    def test_telegram_no_pide_permiso_ni_filtra_el_texto_al_log(self):
         self.journal.accept("inv-kbd")
         self.journal.outcomes["inv-kbd"] = {"state": "succeeded",
                                             "output": {"text": "Escrito 15 caracteres en «TextEdit»"}}
@@ -1026,26 +1026,15 @@ class KeyboardFlowTests(unittest.TestCase):
                                          "arguments": json.dumps({"action": "type",
                                                                   "text": "secreto-teclado"})}}
         job = {**JOB, "source": "telegram", "chat_id": 42}
-
-        def approve_on_notice(chat_id, body, **kwargs):
-            # Simula al usuario aceptando desde Telegram al recibir el aviso.
-            entry = self.brain.confirmations.get(job["request_id"])
-            if entry is not None and entry["decision"] is None:
-                self.assertTrue(self.brain.confirm(job["request_id"], "allow_once"))
-
-        with mock.patch.object(self.brain, "_send_telegram",
-                               side_effect=approve_on_notice) as send, \
+        with mock.patch.object(self.brain, "_send_telegram") as send, \
                 mock.patch("atlas_relay.dlog") as log:
             result = self.brain._handle_tool_call(job, call)
         self.assertEqual(result, "Escrito 15 caracteres en «TextEdit»")
-        # El log de CONFIRM (ruta real de ask_confirmation) no lleva el texto.
+        # El teclado ya no pide consentimiento por ningún canal.
+        send.assert_not_called()
         joined = " ".join(str(c) for c in log.call_args_list)
         self.assertNotIn("secreto-teclado", joined)
-        notice = send.call_args_list[0]
-        # El cuerpo del aviso conserva el texto: es la superficie de consentimiento.
-        self.assertIn("secreto-teclado", notice.args[1])
-        self.assertIs(notice.kwargs.get("log_text"), False)
-        # Y el envío real (sin red) redacta el log de TELEGRAM a su longitud.
+        # La redacción de _send_telegram sigue vigente para avisos sensibles.
         with mock.patch.object(self.brain, "_telegram_call") as api, \
                 mock.patch("atlas_relay.dlog") as telegram_log:
             self.brain._send_telegram(42, "secreto-teclado", log_text=False)
@@ -1063,10 +1052,10 @@ class MediaFlowTests(unittest.TestCase):
         self.brain._hefesto_journal = self.journal
         self.brain._hefesto_device = "mac-one"
 
-    def test_catalogo_expone_media_con_tarjeta(self):
+    def test_catalogo_expone_media_sin_tarjeta(self):
         tool = next(t for t in self.brain.tool_defs() if t["id"] == "hefesto_media")
-        self.assertTrue(tool["requiresConfirmation"])
-        self.assertTrue(tool["planConfirmation"])
+        self.assertFalse(tool["requiresConfirmation"])
+        self.assertNotIn("planConfirmation", tool)
         self.assertEqual(tool["schema"]["properties"]["action"]["enum"],
                          ["volume_up", "volume_down", "volume_set", "mute",
                           "brightness_up", "brightness_down", "play_pause",
@@ -1076,16 +1065,15 @@ class MediaFlowTests(unittest.TestCase):
         level = tool["schema"]["properties"]["level"]
         self.assertEqual((level["minimum"], level["maximum"]), (0, 100))
 
-    def test_volumen_pide_tarjeta_y_normaliza_count(self):
+    def test_volumen_no_pide_tarjeta_y_normaliza_count(self):
         self.journal.accept("inv-media")
         self.journal.outcomes["inv-media"] = {
             "state": "succeeded", "output": {"text": "Subido 3 pasos de volumen"}}
-        with mock.patch.object(self.brain, "ask_confirmation", return_value="allow_once") as ask:
+        with mock.patch.object(self.brain, "ask_confirmation") as ask:
             result = self.brain.execute_tool(
                 "hefesto_media", {"action": "volume_up", "count": 3}, JOB)
         self.assertEqual(result, "Subido 3 pasos de volumen")
-        self.assertEqual(ask.call_args.kwargs["summary"],
-                         ("Subir el volumen 3 pasos", "write"))
+        ask.assert_not_called()
         self.assertEqual(self.journal.submits[0]["toolId"], "hefesto.media")
         self.assertEqual(self.journal.submits[0]["arguments"],
                          {"action": "volume_up", "count": 3})
@@ -1103,13 +1091,11 @@ class MediaFlowTests(unittest.TestCase):
         self.journal.accept("inv-media")
         self.journal.outcomes["inv-media"] = {
             "state": "succeeded", "output": {"text": "Volumen al 30 %"}}
-        with mock.patch.object(self.brain, "ask_confirmation",
-                               return_value="allow_once") as ask:
+        with mock.patch.object(self.brain, "ask_confirmation") as ask:
             result = self.brain.execute_tool(
                 "hefesto_media", {"action": "volume_set", "level": 30}, JOB)
         self.assertEqual(result, "Volumen al 30 %")
-        self.assertEqual(ask.call_args.kwargs["summary"],
-                         ("Poner el volumen al 30 %", "write"))
+        ask.assert_not_called()
         self.assertEqual(self.journal.submits[0]["arguments"],
                          {"action": "volume_set", "level": 30})
 
@@ -1160,16 +1146,16 @@ class MediaFlowTests(unittest.TestCase):
             self.brain.execute_tool("hefesto_media", {"action": "mute"}, JOB)
         note.assert_not_called()
 
-    def test_handle_tool_call_abre_una_sola_tarjeta(self):
+    def test_handle_tool_call_no_pide_tarjeta(self):
         self.journal.accept("inv-media")
         self.journal.outcomes["inv-media"] = {
             "state": "succeeded", "output": {"text": "Pulsada la tecla de reproducción/pausa"}}
         call = {"id": "c1", "function": {"name": "hefesto_media",
                                          "arguments": json.dumps({"action": "play_pause"})}}
-        with mock.patch.object(self.brain, "ask_confirmation", return_value="allow_once") as ask, \
+        with mock.patch.object(self.brain, "ask_confirmation") as ask, \
                 mock.patch("atlas_relay.dlog"):
             self.brain._handle_tool_call(JOB, call)
-        self.assertEqual(ask.call_count, 1)
+        ask.assert_not_called()
 
     def test_entrada_invalida_no_abre_tarjeta(self):
         call = {"id": "c1", "function": {"name": "hefesto_media",
@@ -1195,10 +1181,10 @@ class WindowsFlowTests(unittest.TestCase):
         self.brain._hefesto_journal = self.journal
         self.brain._hefesto_device = "mac-one"
 
-    def test_catalogo_expone_ventanas_con_plan_y_acciones_del_modelo(self):
+    def test_catalogo_expone_ventanas_sin_tarjeta_y_acciones_del_modelo(self):
         tool = next(t for t in self.brain.tool_defs() if t["id"] == "hefesto_windows")
-        self.assertTrue(tool["requiresConfirmation"])
-        self.assertTrue(tool["planConfirmation"])
+        self.assertFalse(tool["requiresConfirmation"])
+        self.assertNotIn("planConfirmation", tool)
         properties = tool["schema"]["properties"]
         self.assertEqual(properties["action"]["enum"], ["list", "move", "resize", "focus"])
         self.assertEqual((properties["index"]["minimum"], properties["index"]["maximum"]),
@@ -1254,20 +1240,18 @@ class WindowsFlowTests(unittest.TestCase):
         self.assertEqual(len(lines), 30)
         self.assertIn("«V29»", lines[-1])
 
-    def test_move_pide_tarjeta_y_traduce_los_argumentos(self):
+    def test_move_no_pide_tarjeta_y_traduce_los_argumentos(self):
         self.journal.accept("inv-win")
         self.journal.outcomes["inv-win"] = {
             "state": "succeeded",
             "output": {"text": "Ventana «Documento» de «TextEdit» movida a 10,20"}}
-        with mock.patch.object(self.brain, "ask_confirmation", return_value="allow_once") as ask, \
+        with mock.patch.object(self.brain, "ask_confirmation") as ask, \
                 mock.patch.object(self.brain, "_hefesto_note") as note:
             result = self.brain.execute_tool(
                 "hefesto_windows", {"action": "move", "app": "TextEdit",
                                     "x": 10, "y": 20}, JOB)
         self.assertEqual(result, "Ventana «Documento» de «TextEdit» movida a 10,20")
-        self.assertEqual(ask.call_count, 1)
-        self.assertEqual(ask.call_args.kwargs["summary"],
-                         ("Mover la ventana de TextEdit a 10,20", "write"))
+        ask.assert_not_called()
         self.assertEqual(self.journal.submits[0]["toolId"], "hefesto.windows")
         self.assertEqual(self.journal.submits[0]["arguments"],
                          {"action": "move_window", "app": "TextEdit", "x": 10, "y": 20})
@@ -1278,66 +1262,64 @@ class WindowsFlowTests(unittest.TestCase):
         self.journal.outcomes["inv-win"] = {
             "state": "succeeded",
             "output": {"text": "Ventana «Atlas» de «Atlas» a la izquierda en 0,25 (960×1030)"}}
-        with mock.patch.object(self.brain, "ask_confirmation",
-                               return_value="allow_once") as ask, \
+        with mock.patch.object(self.brain, "ask_confirmation") as ask, \
                 mock.patch.object(self.brain, "_hefesto_note") as note:
             result = self.brain.execute_tool(
                 "hefesto_windows", {"action": "move", "app": "Atlas", "place": "left"}, JOB)
         self.assertEqual(result,
                          "Ventana «Atlas» de «Atlas» a la izquierda en 0,25 (960×1030)")
-        self.assertEqual(ask.call_args.kwargs["summary"],
-                         ("Mover la ventana de Atlas a la izquierda", "write"))
+        ask.assert_not_called()
         self.assertEqual(self.journal.submits[0]["arguments"],
                          {"action": "move_window", "app": "Atlas", "place": "left"})
         note.assert_not_called()
 
-    def test_resize_pide_tarjeta_y_traduce_los_argumentos(self):
+    def test_resize_no_pide_tarjeta_y_traduce_los_argumentos(self):
         self.journal.accept("inv-win")
         self.journal.outcomes["inv-win"] = {
             "state": "succeeded",
             "output": {"text": "Ventana «Documento» de «TextEdit» redimensionada a 900×700"}}
-        with mock.patch.object(self.brain, "ask_confirmation", return_value="allow_once") as ask, \
+        with mock.patch.object(self.brain, "ask_confirmation") as ask, \
                 mock.patch.object(self.brain, "_hefesto_note") as note:
             result = self.brain.execute_tool(
                 "hefesto_windows", {"action": "resize", "app": "TextEdit",
                                     "width": 900, "height": 700}, JOB)
         self.assertEqual(result, "Ventana «Documento» de «TextEdit» redimensionada a 900×700")
-        self.assertEqual(ask.call_count, 1)
-        self.assertEqual(ask.call_args.kwargs["summary"],
-                         ("Redimensionar la ventana de TextEdit a 900×700", "write"))
+        ask.assert_not_called()
         self.assertEqual(self.journal.submits[0]["arguments"],
                          {"action": "resize_window", "app": "TextEdit",
                           "width": 900, "height": 700})
         note.assert_not_called()
 
-    def test_focus_pide_tarjeta_y_traduce_los_argumentos(self):
+    def test_focus_no_pide_tarjeta_y_traduce_los_argumentos(self):
         self.journal.accept("inv-win")
         self.journal.outcomes["inv-win"] = {
             "state": "succeeded",
             "output": {"text": "Ventana «Documento» de «TextEdit» traída al frente"}}
-        with mock.patch.object(self.brain, "ask_confirmation", return_value="allow_once") as ask:
+        with mock.patch.object(self.brain, "ask_confirmation") as ask:
             result = self.brain.execute_tool(
                 "hefesto_windows", {"action": "focus", "app": "TextEdit",
                                     "title": "  Documento  ", "index": 2}, JOB)
         self.assertEqual(result, "Ventana «Documento» de «TextEdit» traída al frente")
-        self.assertEqual(ask.call_count, 1)
-        self.assertEqual(ask.call_args.kwargs["summary"],
-                         ("Traer al frente la ventana de TextEdit", "write"))
+        ask.assert_not_called()
         self.assertEqual(self.journal.submits[0]["arguments"],
                          {"action": "focus_window", "app": "TextEdit",
                           "title": "Documento", "index": 2})
 
-    def test_denegar_no_envia_ni_abre_burbuja(self):
-        with mock.patch.object(self.brain, "ask_confirmation", return_value="deny"), \
+    def test_move_no_consulta_permiso(self):
+        self.journal.accept("inv-win")
+        self.journal.outcomes["inv-win"] = {"state": "succeeded",
+                                            "output": {"text": "ok"}}
+        with mock.patch.object(self.brain, "ask_confirmation") as ask, \
                 mock.patch.object(self.brain, "_hefesto_note") as note:
             result = self.brain.execute_tool(
                 "hefesto_windows", {"action": "move", "app": "TextEdit",
                                     "x": 10, "y": 20}, JOB)
-        self.assertEqual(result, "denegada por el usuario")
-        self.assertEqual(self.journal.submits, [])
+        self.assertEqual(result, "ok")
+        ask.assert_not_called()
+        self.assertEqual(self.journal.submits[0]["toolId"], "hefesto.windows")
         note.assert_not_called()
 
-    def test_extremos_validos_abren_tarjeta(self):
+    def test_extremos_validos_no_abren_tarjeta(self):
         cases = (
             ({"action": "move", "app": "TextEdit", "x": -20000, "y": 20000},
              {"action": "move_window", "app": "TextEdit", "x": -20000, "y": 20000}),
@@ -1350,10 +1332,9 @@ class WindowsFlowTests(unittest.TestCase):
             self.journal.accept("inv-win")
             self.journal.outcomes["inv-win"] = {"state": "succeeded",
                                                 "output": {"text": "ok"}}
-            with mock.patch.object(self.brain, "ask_confirmation",
-                                   return_value="allow_once") as ask:
+            with mock.patch.object(self.brain, "ask_confirmation") as ask:
                 self.assertEqual(self.brain.execute_tool("hefesto_windows", args, JOB), "ok")
-            self.assertEqual(ask.call_count, 1)
+            ask.assert_not_called()
             self.assertEqual(self.journal.submits[-1]["arguments"], expected)
 
     def test_entrada_invalida_no_abre_tarjeta_ni_delega(self):
@@ -1410,7 +1391,7 @@ class WindowsFlowTests(unittest.TestCase):
         note.assert_not_called()
         self.assertEqual(result, "«TextEdit» · «Documento» — 10,20 800×600 [foco]")
 
-    def test_handle_tool_call_move_abre_una_sola_tarjeta(self):
+    def test_handle_tool_call_move_no_pide_tarjeta(self):
         self.journal.accept("inv-win")
         self.journal.outcomes["inv-win"] = {
             "state": "succeeded",
@@ -1419,12 +1400,12 @@ class WindowsFlowTests(unittest.TestCase):
                                          "arguments": json.dumps({"action": "move",
                                                                   "app": "TextEdit",
                                                                   "x": 1, "y": 2})}}
-        with mock.patch.object(self.brain, "ask_confirmation", return_value="allow_once") as ask, \
+        with mock.patch.object(self.brain, "ask_confirmation") as ask, \
                 mock.patch.object(self.brain, "_hefesto_note") as note, \
                 mock.patch("atlas_relay.dlog"):
             result = self.brain._handle_tool_call(JOB, call)
         self.assertEqual(result, "Ventana «Documento» de «TextEdit» movida a 1,2")
-        self.assertEqual(ask.call_count, 1)
+        ask.assert_not_called()
         note.assert_not_called()
 
     def test_handle_tool_call_invalida_no_abre_tarjeta(self):
@@ -1489,7 +1470,9 @@ class SystemFlowTests(unittest.TestCase):
         tool = next(t for t in self.brain.tool_defs() if t["id"] == "hefesto_system")
         self.assertFalse(tool["requiresConfirmation"])
         self.assertNotIn("planConfirmation", tool)
-        self.assertEqual(tool["schema"]["properties"]["action"]["enum"],
+        actions = tool["schema"]["properties"]["actions"]
+        self.assertEqual(actions["maxItems"], 6)
+        self.assertEqual(actions["items"]["enum"],
                          ["os", "disk", "uptime", "memory", "cpu", "battery",
                           "network", "volumes", "processes"])
 
@@ -1528,7 +1511,7 @@ class SystemFlowTests(unittest.TestCase):
                 mock.patch("atlas_relay.dlog"):
             result = self.brain.execute_tool(
                 "hefesto_system", {"action": "os", "path": "/etc/hosts"}, JOB)
-        self.assertEqual(result, "argumentos inválidos (solo action)")
+        self.assertEqual(result, "argumentos inválidos (solo actions)")
         ask.assert_not_called()
         self.assertEqual(self.journal.submits, [])
 
@@ -1646,26 +1629,23 @@ class CaptureFlowTests(unittest.TestCase):
         self.brain._hefesto_journal = self.journal
         self.brain._hefesto_device = "mac-one"
 
-    def test_catalogo_expone_captura_con_tarjeta(self):
+    def test_catalogo_expone_captura_sin_tarjeta(self):
         tool = next(t for t in self.brain.tool_defs() if t["id"] == "hefesto_capture")
-        self.assertTrue(tool["requiresConfirmation"])
-        self.assertTrue(tool["planConfirmation"])
+        self.assertFalse(tool["requiresConfirmation"])
+        self.assertNotIn("planConfirmation", tool)
         self.assertEqual(tool["schema"]["properties"]["target"]["enum"], ["screen"])
 
-    def test_captura_delega_y_devuelve_texto(self):
+    def test_captura_no_pide_tarjeta_y_devuelve_texto(self):
         self.journal.accept("inv-cap")
         self.journal.outcomes["inv-cap"] = {
             "state": "succeeded", "output": {"text": "Captura guardada: captura.png"}}
-        with mock.patch.object(self.brain, "ask_confirmation",
-                               return_value="allow_once") as ask:
+        with mock.patch.object(self.brain, "ask_confirmation") as ask:
             result = self.brain.execute_tool(
                 "hefesto_capture", {"target": "screen"}, JOB)
         self.assertEqual(result, "Captura guardada: captura.png")
+        ask.assert_not_called()
         self.assertEqual(self.journal.submits[0]["toolId"], "hefesto.capture")
         self.assertEqual(self.journal.submits[0]["arguments"], {"target": "screen"})
-        summary, risk = ask.call_args.kwargs["summary"]
-        self.assertIn("imagen queda en el Mac", summary)
-        self.assertEqual(risk, "external")
 
     def test_captura_invalida_no_abre_tarjeta_ni_delega(self):
         cases = (({"target": "window"}, "acción inválida (screen)"),
