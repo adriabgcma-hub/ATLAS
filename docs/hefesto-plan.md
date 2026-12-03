@@ -1135,7 +1135,9 @@ Cambio de política decidido por el usuario y aplicado en el relay:
   gastar otro turno. Los resultados que vuelven al modelo se recortan (4.000
   caracteres en captura, sistema, terminal y calendario) y `http_429`/`max_turns`
   responden con un mensaje útil en vez de quedar vacíos.
-- **Pruebas**: Python 368 (21 nuevas de permisos, plan, batching y tokens),
+- **Pruebas**: Python 369 (21 nuevas de permisos, plan, batching y tokens),
   frontend 75 (2 nuevas de etiqueta del plan), `tsc -b` y `lint` limpios.
-- **Pendiente**: commit, despliegue del relay y verificación en vivo (sonda de
-  solo lectura y medición con `/v1/stats` y `/v1/logs`).
+- **Publicado (2026-12-03)**: commit `9060358`; relay desplegado y `/v1/health`
+  OK. Sonda de solo lectura: `/v1/stats` 9→3 llamadas y 2.954,8→2.069,3 prompt
+  por llamada; `/v1/logs` 37/37 turnos antiguos con una sola tool y
+  `hefesto_system.actions` agrupando memoria, CPU y disco en una sola llamada.

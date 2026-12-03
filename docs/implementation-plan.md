@@ -387,9 +387,12 @@ la captura real con TCC concedido quedó verificada el 2026-11-08.
       1–6; `parallel_tool_calls`; `reasoning_effort=low`; `max_completion_tokens`
       600; respuesta directa de un efecto trivial; topes de resultado y mensajes
       útiles en `http_429`/`max_turns`.
-- [x] **Pruebas**: Python 368, frontend 75, `tsc -b` y `lint` limpios.
-- [ ] **Pendiente**: commit, `./scripts/deploy-relay.sh` y sonda en vivo de solo
-      lectura midiendo `/v1/stats` y `/v1/logs`.
+- [x] **Pruebas**: Python 369, frontend 75, `tsc -b` y `lint` limpios.
+- [x] **Publicado (2026-12-03)**: commit `9060358`; relay desplegado con
+      `./scripts/deploy-relay.sh` y `/v1/health` OK. Sonda en vivo: `/v1/stats`
+      9→3 llamadas y 2.954,8→2.069,3 tokens de prompt por llamada; `/v1/logs`
+      37/37 turnos antiguos con una sola tool frente a `hefesto_system.actions`
+      agrupando memoria, CPU y disco en una sola llamada.
 
 ## Regla de avance
 
