@@ -1573,6 +1573,30 @@ class TerminalFlowTests(unittest.TestCase):
         self.assertIn("/bin/echo hola mundo", summary)
         self.assertEqual(risk, "destructive")
 
+    def test_terminal_normaliza_nombres_permitidos(self):
+        cases = (
+            ("pwd", [], "/bin/pwd"),
+            ("uname", ["-a"], "/usr/bin/uname"),
+            ("sw_vers", [], "/usr/bin/sw_vers"),
+        )
+        for index, (program, args, expected) in enumerate(cases):
+            with self.subTest(program=program):
+                invocation = f"inv-bare-{index}"
+                self.journal.accept(invocation)
+                self.journal.outcomes[invocation] = {
+                    "state": "succeeded",
+                    "output": {"text": "Salida (código 0):\nsin salida"}}
+                with mock.patch.object(self.brain, "ask_confirmation",
+                                       return_value="allow_once") as ask:
+                    result = self.brain.execute_tool(
+                        "hefesto_terminal",
+                        {"program": program, "args": args}, JOB)
+                self.assertEqual(result, "Salida (código 0):\nsin salida")
+                self.assertEqual(self.journal.submits[-1]["arguments"],
+                                 {"program": expected, "args": args})
+                summary, _ = ask.call_args.kwargs["summary"]
+                self.assertIn(expected, summary)
+
     def test_terminal_invalido_no_abre_tarjeta_ni_delega(self):
         cases = (
             {"program": "ls", "args": []},

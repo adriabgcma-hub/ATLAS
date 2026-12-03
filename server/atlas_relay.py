@@ -397,8 +397,10 @@ HEFESTO_TERMINAL_TOOL = {
     "schema": {
         "type": "object",
         "properties": {
-            "program": {"type": "string"},
-            "args": {"type": "array", "items": {"type": "string"}, "maxItems": 32},
+            "program": {"type": "string",
+                        "description": "ruta absoluta o nombre permitido (p. ej. /bin/pwd)"},
+            "args": {"type": "array", "items": {"type": "string"}, "maxItems": 32,
+                     "description": "lista de argumentos"},
         },
         "required": ["program", "args"],
     },
@@ -476,6 +478,13 @@ _TERMINAL_ALLOWED = frozenset((
     "true", "false", "uname", "whoami", "id", "groups", "uptime",
     "sw_vers", "vm_stat", "cal", "seq", "bc", "printf", "yes",
 ))
+# El modelo a veces omite la ruta; se normaliza a la ruta real de macOS.
+_TERMINAL_BIN = frozenset(("date", "echo", "hostname", "ps", "pwd",
+                           "sleep", "test", "df"))
+_TERMINAL_BARE_PATHS = {
+    name: ("/bin/" if name in _TERMINAL_BIN else "/usr/bin/") + name
+    for name in _TERMINAL_ALLOWED
+}
 _MAX_TERMINAL_ARGS = 32
 _MAX_TERMINAL_ARG_BYTES = 1024
 _MAX_TERMINAL_BYTES = 4096
@@ -779,6 +788,10 @@ def _terminal_arguments(args: dict):
     program, extra = args["program"], args["args"]
     if type(program) is not str or type(extra) is not list:
         return None, "argumentos inválidos (program y args)"
+    if "/" not in program:
+        program = _TERMINAL_BARE_PATHS.get(program)
+        if program is None:
+            return None, "programa no permitido"
     try:
         encoded = program.encode("utf-8")
         sizes = [len(value.encode("utf-8")) for value in extra if type(value) is str]
