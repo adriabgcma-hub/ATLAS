@@ -410,7 +410,11 @@ la captura real con TCC concedido quedó verificada el 2026-11-08.
 - [x] Unidad `deploy/server/atlas-vigia.service`, ejemplo
       `deploy/server/vigia.example.json` y `scripts/deploy-vigia.sh`.
 - [x] El backup y el relay publican eventos en el buzón.
-- [ ] Desplegar en `atlas-hub` y verificación en vivo (requiere permiso).
+- [x] Relay desplegado en `atlas-hub` (2026-12-04) con `/v1/health` OK; el
+      buzón `/opt/atlas/repo/temp/vigia-inbox` se crea al primer evento o con
+      `deploy-vigia.sh`.
+- [ ] Instalar `atlas-vigia` en `atlas-hub` con `deploy-vigia.sh` (pide la
+      contraseña de `adria_admin`) y verificación en vivo (requiere permiso).
 - [ ] Volver el relay al calendario de Apple con `set-icloud-env.sh`
       (script listo; requiere la contraseña de aplicación del usuario).
 

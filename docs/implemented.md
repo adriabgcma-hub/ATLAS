@@ -614,6 +614,13 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 - **Descripción:** la prueba en vivo de `hefesto_terminal` reveló que el modelo enviaba `{"program":"pwd","args":[]}` y la validación lo rechazaba antes de la tarjeta (5 reintentos con «argumentos inválidos»). El relay ahora acepta un nombre permitido y lo normaliza a `/bin/<nombre>` (`date`, `echo`, `hostname`, `ps`, `pwd`, `sleep`, `test`, `df`) o `/usr/bin/<nombre>` (resto de la lista blanca) antes de validar; el esquema documenta la ruta o el nombre. **Verificación:** 370 pruebas Python; catálogo 6.637 caracteres; relay desplegado y `/v1/health` OK; sonda en vivo con `pwd` mostró la tarjeta `Ejecutar /bin/pwd — la salida volverá al modelo` y se denegó sin `submit` al dispositivo.
 - **Documentación relacionada:** `docs/contracts.md`, `docs/hefesto-plan.md`, `docs/tools.md`, `docs/implementation-plan.md`.
 
+### Atlas Vigía: avisos proactivos (2026-12-04)
+
+- **Commits:** `686cb87` (spec y plan), `9c3f28b` (librería de avisos), `f562e42` (recurrencias CalDAV), `e6decc0` (configuración y estado), `95aa274` (journal y recordatorios), `4062c4e` (resumen diario), `8000be3` (servicio y bucle), `c782563` (eventos del backup), `0b9b3f7` (eventos del relay), `680e652` (despliegue y manual), `3223255` (calendario Apple), `23c9822` (agrupación de `sudo`)
+- **Fecha:** `2026-12-04`
+- **Descripción:** servicio independiente `atlas-vigia` que vigila `ssh.service`, los `sudo` interactivos, `atlas-relay.service`, `atlas-backup` y el watchdog; avisa por Telegram con redacción de secretos, rate limit y dedupe en SQLite. Incluye recordatorios de eventos CalDAV con expansión de recurrencias (`RECURRENCE-ID`), resumen diario del hub y seguimiento de tareas de Atlas/Hefesto. El backup publica `backup.ok`/`backup.failed`/`backup.skipped` y el relay publica fallos de turno y tareas desconocidas en el buzón `/opt/atlas/repo/temp/vigia-inbox`. Scripts `deploy-vigia.sh` (unidad systemd, config y self-test) y `set-icloud-env.sh` (volver al calendario de Apple). **Verificación:** 38 pruebas nuevas y 17 de CalDAV en verde, 117 de delegación como regresión, `py_compile` y `bash -n` limpios; relay desplegado el 2026-12-04 con `/v1/health` OK. La Vigía aún no está instalada en `atlas-hub` (pendiente de la contraseña de `adria_admin`) y el calendario sigue apuntando a Nextcloud (pendiente de la contraseña de aplicación de iCloud).
+- **Documentación relacionada:** `docs/atlas-hub.md`, `docs/relay-api.md`, `docs/implementation-plan.md`, `docs/superpowers/specs/2026-12-03-atlas-vigia-design.md`, `docs/superpowers/plans/2026-12-03-atlas-vigia.md`.
+
 ## Plantilla para futuras implementaciones
 
 ### Nombre exacto del commit
