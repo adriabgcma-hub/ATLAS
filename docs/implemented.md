@@ -642,6 +642,14 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 - **Descripción:** la unidad conectada al hub es la **SD** (lector Apple SD Card Reader); el orden por defecto pasa a `["USB", "SD"]` con ancla `2026-12-06`, así el domingo 06/12 el aviso pide conectar el USB y llevarse la SD. El mensaje de las 10:00 explica qué unidad se acaba de usar, los dos pasos de la rotación y en qué unidad se hará la próxima copia; si el backup falló o se omitió, lo dice y no pide cambiar de unidad a ciegas. **Verificación:** 79 pruebas de Vigía y CalDAV en verde; `py_compile` y `git diff --check` limpios.
 - **Documentación relacionada:** `docs/atlas-hub.md` §Backup y §Atlas Vigía, `docs/superpowers/specs/2026-12-03-atlas-vigia-design.md`, `docs/implementation-plan.md`.
 
+### Groq: rotación de claves y cadena de modelos ante 429 (2026-12-04)
+
+- **Commits:** `724b248` — `feat(relay): reparte las claves Groq y encadena modelos ante 429`; `d4fb85d` — `fix(relay): etiqueta la clave real en el log de Groq`
+- **Fecha:** `2026-12-04`
+- **Descripción:** cuotas verificadas contra la API: las tres claves son de organizaciones distintas (contadores independientes) y el límite es **por modelo**, no por clave. El relay rota las claves en **round-robin** por turno; si las tres devuelven 429 con el modelo principal, el mismo turno continúa con `GROQ_FALLBACK_MODELS` (defecto `openai/gpt-oss-20b,qwen/qwen3.8-27b`) conservando `messages` y los resultados de tools, sin reiniciar la tarea. Solo el 429 dispara el cambio de modelo; un 404 de un modelo de la cadena se salta y el error final sigue siendo `http_429` si hubo rate limit. Los tokens se atribuyen al modelo real en `/v1/stats` y el log muestra `model=` y `key=i/3`.
+- **Verificación:** 431 pruebas Python en verde; relay desplegado y `/v1/health` OK; sonda en vivo con tres mensajes seguidos en `atlas-hub`: `key=1/3`, `key=2/3` y `key=3/3`, `/v1/stats` con `calls=3` y `by_model` solo con `openai/gpt-oss-120b`.
+- **Documentación relacionada:** `docs/relay-api.md` §Variables de entorno y §Límites y notas.
+
 ## Plantilla para futuras implementaciones
 
 ### Nombre exacto del commit
