@@ -469,13 +469,16 @@ del relay, recordatorios del calendario y un resumen diario. La unidad está en
   `/opt/atlas/vigia.json`, reinicia el servicio.
 - Silencio nocturno, resumen diario y ruido de SSH/`sudo` se ajustan en
   `vigia.json`; el silencio no afecta a los avisos de seguridad del hub.
+- Verificado el 2026-12-04: la siembra dejó `backup.ok` del **29/11 a las
+  03:37** (251 MB) como último backup y como último correcto; el relay y la
+  Vigía leen Apple (7 calendarios) tras ejecutar `set-icloud-env.sh`.
 
 ### Prohibiciones explícitas
 
 - NO martillear el CalDAV: el relay lee el servidor configurado en
-  `CALDAV_URL` (Nextcloud mientras se completa la migración; Apple con
-  `set-icloud-env.sh`) y cachea la agenda; las pruebas repetidas sin esperar
-  solo añaden carga a PHP o a iCloud.
+  `CALDAV_URL` (Apple desde el 2026-12-04; Nextcloud solo si se revierte con
+  `set-nextcloud-env.sh`) y cachea la agenda; las pruebas repetidas sin esperar
+  solo añaden carga a iCloud o a PHP.
 - NO abrir puertos a internet, NO webhooks de Telegram, NO auth por Telegram
   con permisos ampliados. Perímetro: LAN + tailnet.
 - NO editar `temp/atlas-relay/*` «mientras corre».
@@ -563,11 +566,11 @@ curl http://atlas-hub.local:8765/v1/health   # NO vale 127.0.0.1
   avisos por Telegram de SSH, `sudo`, backup, relay, recordatorios y resumen
   diario; incluye estado del último backup, aviso de omisión y rotación de
   unidades.
-- **Pendientes declarados:** verificación en vivo de la Vigía (backup y
-  rotación reales); recuperar el calendario de Apple con `set-icloud-env.sh`
-  (falta una contraseña de aplicación de iCloud); prueba real desde el iPhone fuera de casa
-  (Tailscale); revisión de `tailscaled` en cada mantenimiento (aplazada por
-  ahora) y soak térmico largo opcional.
+- **Pendientes declarados:** verificación en vivo del primer backup (aviso a
+  las 03:50) y de la rotación (domingo 10:00); prueba real desde el iPhone
+  fuera de casa (Tailscale); revisión de `tailscaled` en cada mantenimiento
+  (aplazada por ahora) y soak térmico largo opcional. El calendario de Apple
+  quedó restaurado el 2026-12-04.
 - **Mejoras futuras:** HTTPS con certificado de Tailscale (`tailscale cert`)
   para servicios y, con él, ventana propia de Cockpit en Hub Panel; media en
   disco externo cuando la librería crezca.

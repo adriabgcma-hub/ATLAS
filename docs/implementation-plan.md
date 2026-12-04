@@ -415,10 +415,12 @@ la captura real con TCC concedido quedó verificada el 2026-11-08.
 - [x] Backup: siembra del último resultado desde el journal al arrancar,
       resumen con resultado/edad/próximo disparo/unidad conectada, aviso de
       omisión por falta de tarjeta y recordatorio semanal de rotación SD/USB.
-- [ ] Desplegar el ajuste de backups y reiniciar `atlas-vigia` (requiere
-      permiso) y verificar el aviso real en el próximo backup (domingo).
-- [ ] Volver el relay al calendario de Apple con `set-icloud-env.sh`
-      (script listo; requiere la contraseña de aplicación del usuario).
+- [x] Ajuste desplegado y `atlas-vigia` reiniciada (2026-12-04); siembra
+      verificada: `backup.ok` del 29/11 a las 03:37 (251M).
+- [x] Relay y Vigía de vuelta en el calendario de Apple (2026-12-04): una
+      lectura de `/v1/calendar/calendars` devolvió 7 calendarios.
+- [ ] Verificar el primer aviso real de backup (domingo 03:50), la rotación
+      (domingo 10:00) y que los recordatorios usan la agenda de Apple.
 
 ## Regla de avance
 
