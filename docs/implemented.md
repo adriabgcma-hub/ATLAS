@@ -635,6 +635,13 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 - **Descripción:** se ejecutó `deploy/atlas-hub/set-icloud-env.sh` en `atlas-hub` con una contraseña de aplicación nueva; validó con un único PROPFIND (207) y dejó `CALDAV_URL=https://caldav.icloud.com` con las credenciales del usuario en el `.env` del relay (600, `atlas`). Una lectura de `/v1/calendar/calendars` devolvió 7 calendarios (personal, Eventos, Recordatorios, Horario, Deberes, Exámenes y Familia B&G) y el relay pasó a `calendar: enabled`. Se reiniciaron el relay y la Vigía; ambos leen Apple desde entonces. Nextcloud sigue disponible solo como calendario local de Nextcloud.
 - **Documentación relacionada:** `docs/atlas-hub.md` §Backup y §Atlas Vigía, `docs/relay-api.md`, `docs/implementation-plan.md`.
 
+### Vigía: rotación corregida a USB/SD y aviso de las 10:00 más claro (2026-12-04)
+
+- **Commit:** `7e43e962ad32ee5b69226a5bb73c7a652dac759a` — `fix(vigia): rota a USB/SD y explica el aviso de las 10:00`
+- **Fecha:** `2026-12-04`
+- **Descripción:** la unidad conectada al hub es la **SD** (lector Apple SD Card Reader); el orden por defecto pasa a `["USB", "SD"]` con ancla `2026-12-06`, así el domingo 06/12 el aviso pide conectar el USB y llevarse la SD. El mensaje de las 10:00 explica qué unidad se acaba de usar, los dos pasos de la rotación y en qué unidad se hará la próxima copia; si el backup falló o se omitió, lo dice y no pide cambiar de unidad a ciegas. **Verificación:** 79 pruebas de Vigía y CalDAV en verde; `py_compile` y `git diff --check` limpios.
+- **Documentación relacionada:** `docs/atlas-hub.md` §Backup y §Atlas Vigía, `docs/superpowers/specs/2026-12-03-atlas-vigia-design.md`, `docs/implementation-plan.md`.
+
 ## Plantilla para futuras implementaciones
 
 ### Nombre exacto del commit
