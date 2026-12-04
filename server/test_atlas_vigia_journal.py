@@ -81,3 +81,12 @@ class WindowTests(unittest.TestCase):
         flushed = group.flush()
         self.assertEqual(flushed[0]["payload"]["count"], 1)
         self.assertTrue(flushed[0]["payload"]["more"])
+
+    def test_lista_los_comandos_agrupados(self):
+        now = [0.0]
+        group = atlas_vigia.WindowGroup(60, clock=lambda: now[0])
+        group.add("sudo", {"kind": "sudo", "payload": {"command": "uno"}})
+        group.add("sudo", {"kind": "sudo", "payload": {"command": "dos"}})
+        now[0] = 61.0
+        flushed = group.flush()
+        self.assertEqual(flushed[0]["payload"]["commands"], ["uno", "dos"])

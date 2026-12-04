@@ -176,6 +176,10 @@ def format_event(kind: str, payload: dict) -> str | None:
     if kind == "ssh_failed":
         return f"SSH: {data.get('count')} intentos fallidos desde {data.get('ip')} en 10 min."
     if kind == "sudo":
+        commands = data.get("commands")
+        if commands:
+            return (f"sudo ({len(commands)}): " + " · ".join(
+                redact(str(item)) for item in commands))
         command = redact(str(data.get("command", "")))
         if int(data.get("count", 1)) > 1:
             return f"sudo ({data.get('count')}): {command}"

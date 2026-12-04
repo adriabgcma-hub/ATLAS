@@ -238,13 +238,18 @@ class WindowGroup:
         (SSH): la ventana solo cuenta los accesos adicionales.
         """
         if key not in self.items:
+            command = event.get("payload", {}).get("command")
             self.items[key] = {"event": event,
                                "count": 0 if already_sent else 1,
+                               "commands": [command] if command else [],
                                "first": self.clock()}
             return True
         bucket = self.items[key]
         bucket["event"] = event
         bucket["count"] += 1
+        command = event.get("payload", {}).get("command")
+        if command:
+            bucket.setdefault("commands", []).append(command)
         return False
 
     def flush(self) -> list[dict]:
@@ -257,6 +262,8 @@ class WindowGroup:
                 event = json.loads(json.dumps(bucket["event"]))
                 event.setdefault("payload", {})["count"] = bucket["count"]
                 event["payload"]["more"] = True
+                if bucket.get("commands"):
+                    event["payload"]["commands"] = list(bucket["commands"])
                 out.append(event)
             del self.items[key]
         return out

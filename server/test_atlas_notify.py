@@ -74,6 +74,9 @@ class FormatTests(unittest.TestCase):
         sudo = atlas_notify.format_event(
             "sudo", {"user": "adria", "command": "systemctl restart atlas-relay"})
         self.assertIn("systemctl restart atlas-relay", sudo)
+        grouped = atlas_notify.format_event(
+            "sudo", {"commands": ["comando uno", "comando dos"]})
+        self.assertEqual(grouped, "sudo (2): comando uno · comando dos")
 
     def test_backup_y_eventos_de_atlas(self):
         text = atlas_notify.format_event(
