@@ -18,7 +18,7 @@
         "enabled": true,
         "weekday": "sunday",
         "at": "10:00",
-        "units": ["SD", "USB"],
+        "units": ["USB", "SD"],
         "anchor": "2026-12-06"
       }
     },

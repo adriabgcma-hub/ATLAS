@@ -459,9 +459,11 @@ del relay, recordatorios del calendario y un resumen diario. La unidad está en
   del backup (`notifySkipped` decide si la tarjeta ausente avisa; por defecto
   sí).
 - Rotación de unidades: `hub.backup.rotation` envía un Telegram los domingos a
-  las 10:00 alternando `units` (por defecto `["SD", "USB"]`, ancla
-  `2026-12-06`: ese domingo toca conectar la SD y llevarse el USB). Si el
-  orden real es el contrario, cambia `anchor` o el orden de `units`.
+  las 10:00 alternando `units` (por defecto `["USB", "SD"]`, ancla
+  `2026-12-06`: ese domingo toca conectar el USB y llevarse la SD, que es la
+  unidad conectada ahora). El aviso explica qué unidad se acaba de usar y cuál
+  irá en la copia siguiente. Si el orden real cambia, ajusta `anchor` o el
+  orden de `units`.
 - Instalación: `./scripts/deploy-relay.sh` y después `./scripts/deploy-vigia.sh`
   (pide la contraseña de `adria_admin`). No escucha puertos.
 - Operación: `systemctl status atlas-vigia`, `journalctl -u atlas-vigia -f`;

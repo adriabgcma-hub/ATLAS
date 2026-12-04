@@ -142,7 +142,7 @@ no hay copia correcta desde hace más de 8 días. Un fallo de systemd sin línea
 `ERROR:` también cuenta como backup fallido.
 
 La Vigía envía el recordatorio de rotación física (`hub.backup.rotation`):
-domingo 10:00 por defecto, alternando `units` (SD/USB) cada semana según
+domingo 10:00 por defecto, alternando `units` (USB/SD) cada semana según
 `anchor`. Es independiente de los eventos de calendario y sobrevive al cambio
 a Apple Calendar.
 
@@ -225,7 +225,7 @@ versionado en `deploy/server/vigia.example.json`:
         "enabled": true,
         "weekday": "sunday",
         "at": "10:00",
-        "units": ["SD", "USB"],
+        "units": ["USB", "SD"],
         "anchor": "2026-12-06"
       }
     },

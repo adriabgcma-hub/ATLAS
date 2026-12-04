@@ -35,7 +35,7 @@ DEFAULTS = {
             "notifySkipped": True,
             "rotation": {
                 "enabled": True, "weekday": "sunday", "at": "10:00",
-                "units": ["SD", "USB"], "anchor": "2026-12-06",
+                "units": ["USB", "SD"], "anchor": "2026-12-06",
             },
         },
         "relay": {"enabled": True},
@@ -946,21 +946,31 @@ class Vigia:
         at = _parse_iso(last.get("at"))
         same_day = bool(at) and \
             at.astimezone(ZoneInfo(self.tz)).date() == local.date()
+        next_date = (local.date() + timedelta(days=7)).strftime("%d/%m")
         if same_day and last.get("kind") == "backup.failed":
-            text = ("Backup: el de esta madrugada falló; revisa "
-                    "`journalctl -u atlas-backup` y reintenta la copia.")
-        elif same_day and last.get("kind") == "backup.skipped" \
-                and last.get("reason") == "no_card":
-            text = (f"Backup: esta madrugada no había unidad. Conecta la "
-                    f"{connect} para el próximo domingo.")
+            text = ("Backup: el de esta madrugada falló. No cambies de "
+                    "unidad todavía; revisa `journalctl -u atlas-backup` y "
+                    "reintenta la copia.")
+        elif same_day and last.get("kind") == "backup.skipped":
+            reason = SKIP_TEXT.get(str(last.get("reason")),
+                                   "motivo desconocido")
+            text = (f"Backup: el de esta madrugada se omitió — {reason}.\n"
+                    f"Rotación: conecta la unidad {connect} para el próximo "
+                    f"domingo; la copia se hará en ella.")
         else:
-            prefix = ""
+            lines = ["Backup — rotación de unidades"]
             if same_day and last.get("kind") == "backup.ok":
-                prefix = "Backup completado esta madrugada. "
-            elif same_day and last.get("kind") == "backup.skipped":
-                prefix = "El backup de esta madrugada se omitió. "
-            text = (f"{prefix}Backup: conecta la unidad {connect} y "
-                    f"llévate la {take}.")
+                lines.append(
+                    f"La copia de esta madrugada se hizo en la unidad {take}.")
+                lines.append(f"• Conecta la unidad {connect}.")
+                lines.append(f"• Llévate la {take} (la que acaba de usarse).")
+            else:
+                lines.append(
+                    f"Conecta la unidad {connect} y llévate la {take}.")
+            lines.append("")
+            lines.append(f"La próxima copia del domingo {next_date} se hará "
+                         f"en la unidad {connect}.")
+            text = "\n".join(lines)
         self.notifier.send_all(text)
         self.state.mark(key)
 

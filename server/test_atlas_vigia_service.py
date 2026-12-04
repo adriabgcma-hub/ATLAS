@@ -138,8 +138,28 @@ class RotationTests(unittest.TestCase):
                 clock=lambda: datetime.datetime(2026, 12, 6, 10, 5,
                                                 tzinfo=TZ))
             vigia.maybe_rotation()
-            self.assertIn("Conecta la SD", notifier.sent[0])
+            self.assertIn("conecta la unidad USB", notifier.sent[0])
             self.assertNotIn("llévate", notifier.sent[0])
+            state.close()
+
+    def test_con_copia_ok_explica_la_rotacion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = atlas_vigia.StateDB(str(Path(tmp) / "v.db"))
+            notifier = FakeNotifier()
+            cfg = atlas_vigia.load_config("/no/existe")
+            state.meta_set("last_backup", {
+                "kind": "backup.ok",
+                "at": "2026-12-06T02:50:00+00:00"})
+            vigia = atlas_vigia.Vigia(
+                cfg, state, notifier, tz="Europe/Madrid",
+                clock=lambda: datetime.datetime(2026, 12, 6, 10, 5,
+                                                tzinfo=TZ))
+            vigia.maybe_rotation()
+            text = notifier.sent[0]
+            self.assertIn("se hizo en la unidad SD", text)
+            self.assertIn("Conecta la unidad USB", text)
+            self.assertIn("Llévate la SD", text)
+            self.assertIn("domingo 13/12", text)
             state.close()
 
     def test_envia_una_vez_el_domingo(self):
@@ -157,10 +177,12 @@ class RotationTests(unittest.TestCase):
             vigia.maybe_rotation()
             vigia.maybe_rotation()
             self.assertEqual(len(notifier.sent), 1)
-            self.assertIn("conecta la unidad SD", notifier.sent[0])
+            self.assertIn("Conecta la unidad USB", notifier.sent[0])
+            self.assertIn("llévate la SD", notifier.sent[0])
             now[0] = datetime.datetime(2026, 12, 13, 10, 5, tzinfo=TZ)
             vigia.maybe_rotation()
-            self.assertIn("conecta la unidad USB", notifier.sent[1])
+            self.assertIn("Conecta la unidad SD", notifier.sent[1])
+            self.assertIn("llévate la USB", notifier.sent[1])
             state.close()
 
 

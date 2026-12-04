@@ -414,7 +414,7 @@ la captura real con TCC concedido quedó verificada el 2026-11-08.
 - [x] `atlas-vigia` instalada y activa en `atlas-hub` (2026-12-04).
 - [x] Backup: siembra del último resultado desde el journal al arrancar,
       resumen con resultado/edad/próximo disparo/unidad conectada, aviso de
-      omisión por falta de tarjeta y recordatorio semanal de rotación SD/USB.
+      omisión por falta de tarjeta y recordatorio semanal de rotación USB/SD.
 - [x] Ajuste desplegado y `atlas-vigia` reiniciada (2026-12-04); siembra
       verificada: `backup.ok` del 29/11 a las 03:37 (251M).
 - [x] Relay y Vigía de vuelta en el calendario de Apple (2026-12-04): una
