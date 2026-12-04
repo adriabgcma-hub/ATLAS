@@ -279,7 +279,9 @@ Sin credenciales → `501 calendar_not_configured`; fallo iCloud → `502 calend
 
 `days` 1..31 (defecto 7); fuera de rango → `400 bad_days`. `calendar` es el
 `id` de `/v1/calendar/calendars` (URL-encoded) y solo filtra; un id
-desconocido devuelve lista vacía. CalDAV es Nextcloud (`CALDAV_URL`).
+desconocido devuelve lista vacía. CalDAV es configurable con `CALDAV_URL`:
+Nextcloud mientras se completa la migración y Apple (iCloud) con
+`deploy/atlas-hub/set-icloud-env.sh`.
 
 Cada calendario se consulta con un `REPORT` `calendar-query` con
 `time-range` (una petición con los cuerpos incluidos); si el servidor no lo
@@ -338,6 +340,10 @@ Hefesto ni delegarle tareas.
   en atlas-hub hasta instalar reglas polkit para `atlas`), `PANEL_DIST_DIR`
   (build del panel `apps/panel/dist`)
 - `CALDAV_USERNAME` (tu Apple ID), `CALDAV_APP_PASSWORD` (contraseña de app)
+- `VIGIA_INBOX` (defecto `temp/vigia-inbox` dentro del repo): buzón de eventos
+  para `atlas-vigia`; el relay escribe ahí los fallos de turno y las tareas de
+  Hefesto en estado desconocido (`atlas.turn_failed`,
+  `atlas.hefesto_unknown`).
 - `ATLAS_THERMAL_DIR` (histórico y estado térmico; defecto
   `/var/lib/atlas-thermal`)
 - `RELAY_TIMEZONE` (defecto `Europe/Madrid`; la hora del contexto sale de aquí,

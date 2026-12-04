@@ -152,15 +152,20 @@ LAN y desde la tailnet.
 - **Contraseñas:** el hub usa **una sola contraseña** para servidor,
   Cockpit, Nextcloud (`adria-admin`) y Jellyfin; el Mac tiene la suya, aparte.
   Las contraseñas no se escriben en el repo.
-- **Ojo CalDAV:** el relay guarda su credencial de Nextcloud en
-  `/opt/atlas/repo/.env` (`CALDAV_APP_PASSWORD`). Si cambia la contraseña de
-  `adria-admin`, el calendario falla con `calendar_upstream` (401): re-apuntar
-  con `sudo bash /opt/atlas/repo/deploy/atlas-hub/set-nextcloud-env.sh` (valida
+- **Ojo CalDAV:** el relay guarda su credencial en `/opt/atlas/repo/.env`
+  (`CALDAV_*`). Con Nextcloud, si cambia la contraseña de `adria-admin` el
+  calendario falla con `calendar_upstream` (401): re-apuntar con
+  `sudo bash /opt/atlas/repo/deploy/atlas-hub/set-nextcloud-env.sh` (valida
   contra Nextcloud y reescribe `CALDAV_*` y las sondas `PANEL_*`). Lo robusto
   es una **contraseña de aplicación** de Nextcloud, no la de la cuenta:
   `sudo bash /opt/atlas/repo/deploy/atlas-hub/create-nextcloud-token.sh` la
   crea con la contraseña del admin (o cae a ella si la API falla), la guarda y
   recarga el relay.
+  **Volver a Apple** mientras la migración no está cerrada:
+  `sudo bash /opt/atlas/repo/deploy/atlas-hub/set-icloud-env.sh` pide Apple ID y
+  contraseña de aplicación, valida con **un solo** PROPFIND, reescribe
+  `CALDAV_*` (conserva `PANEL_*`) y reinicia el relay. La contraseña se teclea
+  en el hub, nunca por el chat ni en el repo.
 - **Sudoers mínimo** (`deploy/server/atlas-deploy.sudoers`, instalado en
   `/etc/sudoers.d/atlas-deploy`): `adria_admin` puede, **sin contraseña y sin
   nada más**, exactamente:
@@ -302,7 +307,7 @@ relay **no arranca** (exit 2). `getMe` aparece en `/v1/health` →
 | `GET /v1/logs?tail=N` | log del relay (máx. 300 líneas) |
 | `GET /v1/stats` | tokens por modelo |
 | `POST /v1/send /v1/cancel /v1/confirm` | ciclo de conversación |
-| `GET /v1/calendar/*` | solo lectura (CalDAV de Nextcloud) |
+| `GET /v1/calendar/*` | solo lectura (CalDAV `CALDAV_URL`: Nextcloud o Apple) |
 | `GET /v1/system` | snapshot del host (unidades, puertos, recursos) |
 | `POST /v1/system/asks` + `/v1/system/resolve` | acciones systemd con doble confirmación (op-id TTL 30 s) |
 | `POST /v1/system/cancel_all` | cancela peticiones en vuelo (doble confirmación) |
@@ -429,10 +434,34 @@ ssh -t adria_admin@atlas-hub 'sudo install -m 600 -o atlas -g atlas /tmp/atlas-e
   `CALDAV_*` del `.env`; el calendario se puede cambiar con
   `ATLAS_REMINDER_CALENDAR`).
 
+### Atlas Vigía (avisos proactivos)
+
+Servicio de sistema `atlas-vigia` (usuario `atlas`, lectura del journal) que
+avisa por Telegram de logins SSH, comandos `sudo`, backup, reinicios y fallos
+del relay, recordatorios del calendario y un resumen diario. La unidad está en
+`deploy/server/atlas-vigia.service`; la configuración real vive en
+`/opt/atlas/vigia.json` (600, `atlas`; ejemplo versionado en
+`deploy/server/vigia.example.json`).
+
+- Reutiliza del `.env` del relay: `TELEGRAM_BOT_TOKEN`,
+  `TELEGRAM_ALLOWED_USER_IDS`, `CALDAV_*`, `RELAY_TIMEZONE` y
+  `PANEL_SERVICE_PROBES`.
+- Buzón de eventos: `/opt/atlas/repo/temp/vigia-inbox` (lo escriben el relay y
+  `atlas-backup.sh`). Estado: `/var/lib/atlas-vigia/vigia.db`.
+- Instalación: `./scripts/deploy-relay.sh` y después `./scripts/deploy-vigia.sh`
+  (pide la contraseña de `adria_admin`). No escucha puertos.
+- Operación: `systemctl status atlas-vigia`, `journalctl -u atlas-vigia -f`;
+  prueba manual con `--self-test` (envía un mensaje). Tras editar
+  `/opt/atlas/vigia.json`, reinicia el servicio.
+- Silencio nocturno, resumen diario y ruido de SSH/`sudo` se ajustan en
+  `vigia.json`; el silencio no afecta a los avisos de seguridad del hub.
+
 ### Prohibiciones explícitas
 
-- NO martillear el CalDAV: el relay usa Nextcloud (ya no iCloud) y cachea la
-  agenda 120 s; las pruebas repetidas sin esperar solo añaden carga a PHP.
+- NO martillear el CalDAV: el relay lee el servidor configurado en
+  `CALDAV_URL` (Nextcloud mientras se completa la migración; Apple con
+  `set-icloud-env.sh`) y cachea la agenda; las pruebas repetidas sin esperar
+  solo añaden carga a PHP o a iCloud.
 - NO abrir puertos a internet, NO webhooks de Telegram, NO auth por Telegram
   con permisos ampliados. Perímetro: LAN + tailnet.
 - NO editar `temp/atlas-relay/*` «mientras corre».
@@ -516,8 +545,12 @@ curl http://atlas-hub.local:8765/v1/health   # NO vale 127.0.0.1
   térmica con `atlas-thermal` (histórico, avisos Telegram, parada y apagado
   ordenado), endpoints `/v1/thermal` y `/v1/hub`, comando `/hub` y tarjeta con
   editor de curva en Hub Panel; `CPUQuota` de Jellyfin (250 %) y Nextcloud
-  (150 %).
-- **Pendientes declarados:** prueba real desde el iPhone fuera de casa
+  (150 %). **Atlas Vigía:** código, unidad y despliegue listos
+  (`scripts/deploy-vigia.sh`) para avisos por Telegram de SSH, `sudo`, backup,
+  relay, recordatorios y resumen diario; pendiente de instalar en el hub.
+- **Pendientes declarados:** desplegar `atlas-vigia` y hacer su verificación en
+  vivo; recuperar el calendario de Apple con `set-icloud-env.sh` (falta una
+  contraseña de aplicación de iCloud); prueba real desde el iPhone fuera de casa
   (Tailscale); revisión de `tailscaled` en cada mantenimiento (aplazada por
   ahora) y soak térmico largo opcional.
 - **Mejoras futuras:** HTTPS con certificado de Tailscale (`tailscale cert`)

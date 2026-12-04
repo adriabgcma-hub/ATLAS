@@ -399,6 +399,21 @@ la captura real con TCC concedido quedó verificada el 2026-11-08.
       `/bin/<nombre>` o `/usr/bin/<nombre>` antes de validar. La tarjeta
       `Ejecutar /bin/pwd` se abrió y se denegó sin ejecutar.
 
+## Atlas Vigía — avisos proactivos (2026-12-04)
+
+- [x] Librería `server/atlas_notify.py` (Telegram, redacción, dedupe, rate
+      limit y buzón) con 12 pruebas.
+- [x] CalDAV con expansión de recurrencias (`RECURRENCE-ID`) y pruebas.
+- [x] `server/atlas_vigia.py`: configuración, estado SQLite, parsers de
+      journal, agrupación, recordatorios, resumen diario, buzón y bucle del
+      servicio.
+- [x] Unidad `deploy/server/atlas-vigia.service`, ejemplo
+      `deploy/server/vigia.example.json` y `scripts/deploy-vigia.sh`.
+- [x] El backup y el relay publican eventos en el buzón.
+- [ ] Desplegar en `atlas-hub` y verificación en vivo (requiere permiso).
+- [ ] Volver el relay al calendario de Apple con `set-icloud-env.sh`
+      (script listo; requiere la contraseña de aplicación del usuario).
+
 ## Regla de avance
 
 Cada pieza se considera terminada cuando está implementada, probada, documentada
