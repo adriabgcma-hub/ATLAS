@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
+from datetime import time as dt_time
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+import atlas_caldav
 
 DEFAULTS = {
     "reminders": {
@@ -158,3 +162,164 @@ class StateDB:
     def close(self) -> None:
         with self.lock:
             self.conn.close()
+
+
+_SSH_OK = re.compile(
+    r"Accepted \S+ for (?P<user>\S+) from (?P<ip>\S+) port (?P<port>\d+)")
+_SSH_FAIL = re.compile(
+    r"Failed \S+ for (?:invalid user )?(?P<user>\S+) from (?P<ip>\S+)")
+_SUDO_LINE = re.compile(
+    r"^(?P<user>\S+) : TTY=(?P<tty>\S+) ; PWD=.*? ; USER=(?P<target>\S+) ; "
+    r"COMMAND=(?P<command>.*)$")
+
+
+def parse_journal_entry(entry: dict) -> list[dict]:
+    unit = str(entry.get("_SYSTEMD_UNIT") or entry.get("UNIT") or "")
+    ident = str(entry.get("SYSLOG_IDENTIFIER") or "")
+    message = str(entry.get("MESSAGE") or "")
+    cursor = entry.get("__CURSOR")
+    if ident == "sudo":
+        match = _SUDO_LINE.match(message)
+        if not match:
+            return []
+        return [{"kind": "sudo", "journal_cursor": cursor, "payload": {
+            "user": match.group("user"), "target": match.group("target"),
+            "command": match.group("command"),
+            "interactive": match.group("tty") not in ("unknown", "-"),
+        }}]
+    if unit == "ssh.service" or ident == "sshd":
+        match = _SSH_OK.search(message)
+        if match:
+            return [{"kind": "ssh", "journal_cursor": cursor, "payload": {
+                "user": match.group("user"), "ip": match.group("ip"),
+                "port": int(match.group("port")),
+            }}]
+        failed = _SSH_FAIL.search(message)
+        if failed:
+            return [{"kind": "ssh_failed", "journal_cursor": cursor,
+                     "payload": {"user": failed.group("user"),
+                                 "ip": failed.group("ip")}}]
+        return []
+    if ident == "systemd" and unit:
+        for prefix, action in (("Started ", "started"), ("Stopped ", "stopped"),
+                               ("Failed ", "failed")):
+            if not message.startswith(prefix):
+                continue
+            if unit == "atlas-relay.service":
+                return [{"kind": "relay", "journal_cursor": cursor,
+                         "payload": {"action": action}}]
+            if unit == "atlas-backup.service" and action == "failed":
+                return [{"kind": "backup.failed", "journal_cursor": cursor,
+                         "payload": {"error": "la unidad atlas-backup falló"}}]
+            return []
+    if unit == "atlas-health.service" and ("reinici" in message.lower()
+                                           or "restart" in message.lower()):
+        return [{"kind": "watchdog", "journal_cursor": cursor, "payload": {}}]
+    return []
+
+
+class WindowGroup:
+    def __init__(self, seconds: int, clock=time.monotonic):
+        self.seconds = seconds
+        self.clock = clock
+        self.items: dict[str, dict] = {}
+
+    def add(self, key: str, event: dict, *,
+            already_sent: bool = False) -> bool:
+        """True si es el primer evento de la ventana.
+
+        `already_sent=True` cuando el llamante ya entregó ese primer evento
+        (SSH): la ventana solo cuenta los accesos adicionales.
+        """
+        if key not in self.items:
+            self.items[key] = {"event": event,
+                               "count": 0 if already_sent else 1,
+                               "first": self.clock()}
+            return True
+        bucket = self.items[key]
+        bucket["event"] = event
+        bucket["count"] += 1
+        return False
+
+    def flush(self) -> list[dict]:
+        now = self.clock()
+        out = []
+        for key, bucket in list(self.items.items()):
+            if now - bucket["first"] < self.seconds:
+                continue
+            if bucket["count"] > 0:
+                event = json.loads(json.dumps(bucket["event"]))
+                event.setdefault("payload", {})["count"] = bucket["count"]
+                event["payload"]["more"] = True
+                out.append(event)
+            del self.items[key]
+        return out
+
+
+def quiet_ranges(quiet: list[str]) -> list[tuple[dt_time, dt_time]]:
+    ranges = []
+    for value in quiet:
+        hour, minute = _parse_hhmm(value)
+        ranges.append(dt_time(hour, minute))
+    if len(ranges) == 2:
+        return [(ranges[0], ranges[1])]
+    return []
+
+
+def in_quiet(moment: datetime.datetime, ranges) -> bool:
+    if not ranges:
+        return False
+    local = moment.timetz().replace(tzinfo=None)
+    start, end = ranges[0]
+    if start <= end:
+        return start <= local < end
+    return local >= start or local < end
+
+
+def reminder_key(event: dict, offset: int, start_utc: str) -> str:
+    return (f"reminder:{event.get('calendar', '')}:{event.get('uid', '')}:"
+            f"{event.get('recurrence_id', '')}:{start_utc}:{offset}")
+
+
+def plan_reminders(events, now, offsets, quiet, seen, late_grace_minutes,
+                   tz="Europe/Madrid"):
+    ranges = quiet_ranges(quiet) if quiet else []
+    zone = ZoneInfo(tz)
+    local_now = now.astimezone(zone)
+    out = []
+    for item in events:
+        if str(item.get("status", "")).upper() == "CANCELLED":
+            continue
+        try:
+            moment, all_day = atlas_caldav.resolve_datetime(
+                item.get("start", ""), item.get("start_params", ""), tz)
+        except (ValueError, KeyError):
+            continue
+        if all_day or not isinstance(moment, datetime):
+            continue
+        start_local = moment.astimezone(zone)
+        for offset in offsets:
+            due = start_local - timedelta(minutes=offset)
+            if due > local_now:
+                continue
+            if start_local <= local_now + timedelta(
+                    minutes=late_grace_minutes):
+                continue
+            key = reminder_key(item, offset, moment.astimezone(
+                timezone.utc).isoformat())
+            if key in seen:
+                continue
+            if in_quiet(due, ranges):
+                continue
+            out.append({"key": key, "event": item, "offset": offset,
+                        "start": start_local, "due": due})
+    return out
+
+
+def format_reminder(item: dict, start: datetime.datetime,
+                    offset: int) -> str:
+    title = item.get("summary") or "(sin título)"
+    calendar = item.get("calendar") or ""
+    suffix = f" — {calendar}" if calendar else ""
+    return (f"En {offset} min: {title}{suffix}, "
+            f"{start.strftime('%H:%M')}.")
