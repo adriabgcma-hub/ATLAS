@@ -162,15 +162,20 @@ class CalDAVClient:
             raise CalDAVError(f"red ({type(exc).__name__})") from exc
 
     def _calendar_report(self, cal_url: str, start: str, end: str,
-                         timeout: float) -> list[dict]:
+                         timeout: float, expand: bool = False) -> list[dict]:
         """Eventos de un calendario que solapan [start, end] en una petición.
 
         El servidor filtra por rango y devuelve los cuerpos (calendar-data),
         evitando el PROPFIND + GET por evento, muy lento en Nextcloud.
+        `expand=True` pide al servidor expandir recurrencias (RFC 4791): cada
+        instancia vuelve como un VEVENT con RECURRENCE-ID.
         """
+        data = (f'<C:calendar-data><C:expand start="{start}" end="{end}" />'
+                "</C:calendar-data>"
+                if expand else "<C:calendar-data />")
         body = f"""<?xml version="1.0" encoding="utf-8" ?>
         <C:calendar-query xmlns:D="DAV:" xmlns:C="{CALDAV.strip('{}')}">
-          <D:prop><D:getetag /><C:calendar-data /></D:prop>
+          <D:prop><D:getetag />{data}</D:prop>
           <C:filter><C:comp-filter name="VCALENDAR">
             <C:comp-filter name="VEVENT">
               <C:time-range start="{start}" end="{end}" />
@@ -253,7 +258,8 @@ class CalDAVClient:
     def upcoming(self, days: int = 7, calendar_id: str | None = None,
                  deadline_s: float = UPCOMING_DEADLINE_S,
                  start: datetime.datetime | None = None,
-                 end: datetime.datetime | None = None) -> list[dict]:
+                 end: datetime.datetime | None = None,
+                 expand: bool = False) -> list[dict]:
         """Eventos desde `start` hasta `end` (o desde ahora hasta `days` días).
 
         Cada calendario se consulta con un REPORT con time-range; si el
@@ -296,7 +302,8 @@ class CalDAVClient:
             try:
                 reported = self._calendar_report(
                     cal_url, start_str, end_str,
-                    timeout=max(1.0, min(REPORT_TIMEOUT_S, remaining())))
+                    timeout=max(1.0, min(REPORT_TIMEOUT_S, remaining())),
+                    expand=expand)
             except CalDAVError:
                 reported = None
             if reported is not None:
@@ -526,9 +533,10 @@ def parse_vevent(block: str) -> dict | None:
             continue
         name, _, value = line.partition(":")
         key = name.split(";")[0]
-        if key in ("UID", "SUMMARY", "DTSTART", "DTEND", "STATUS", "LOCATION"):
-            fields[key.lower()] = value.strip()
-            params[key.lower()] = name[len(key):]
+        if key in ("UID", "SUMMARY", "DTSTART", "DTEND", "STATUS", "LOCATION",
+                   "RECURRENCE-ID"):
+            fields[key.lower().replace("-", "_")] = value.strip()
+            params[key.lower().replace("-", "_")] = name[len(key):]
     if "uid" not in fields:
         return None
     return {
@@ -540,6 +548,8 @@ def parse_vevent(block: str) -> dict | None:
         "end_params": params.get("dtend", ""),
         "status": fields.get("status", ""),
         "location": fields.get("location", ""),
+        "recurrence_id": fields.get("recurrence_id", ""),
+        "recurrence_params": params.get("recurrence_id", ""),
     }
 
 
