@@ -21,7 +21,35 @@ KEEP=2
 VOLUMES=(mariadb-data nextcloud-config nextcloud-data jellyfin-config)
 SERVICES_UID=997
 
-log() { echo "[atlas-backup $(date +%H:%M:%S)] $*"; }
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+NOTIFY="$REPO_ROOT/server/atlas_notify.py"
+LAST_LINE=""
+EVENT_KIND=""
+SKIP_REASON=""
+SIZE=0
+
+log() { LAST_LINE="$*"; echo "[atlas-backup $(date +%H:%M:%S)] $*"; }
+
+emit_event() {
+  local kind="$1"
+  [ -f "$NOTIFY" ] || return 0
+  VIGIA_INBOX="${VIGIA_INBOX:-$REPO_ROOT/temp/vigia-inbox}" \
+  VIGIA_STAMP="${STAMP:-}" VIGIA_BYTES="${SIZE:-0}" \
+  VIGIA_SECONDS="${SECONDS:-0}" VIGIA_DEST="${DEST:-}" \
+  VIGIA_ERROR="$LAST_LINE" VIGIA_REASON="${SKIP_REASON:-}" \
+  /usr/bin/python3 "$NOTIFY" emit "$kind" >/dev/null 2>&1 || true
+}
+
+finish() {
+  local code=$?
+  if [ -z "$EVENT_KIND" ]; then
+    if [ "$code" -eq 0 ]; then EVENT_KIND="backup.ok"
+    else EVENT_KIND="backup.failed"; fi
+  fi
+  emit_event "$EVENT_KIND"
+  exit "$code"
+}
+trap finish EXIT
 # podman rootless hereda el cwd y falla si `services` no puede entrar en él
 # ("cannot chdir to ..."); se ejecuta siempre desde /opt/services (su home).
 as_services() { ( cd /opt/services && runuser -u services -- env HOME=/opt/services XDG_RUNTIME_DIR=/run/user/"$SERVICES_UID" "$@" ); }
@@ -34,10 +62,12 @@ as_services() { ( cd /opt/services && runuser -u services -- env HOME=/opt/servi
 mapfile -t DEVS < <(blkid -t LABEL="$LABEL" -o device 2>/dev/null || true)
 if [ "${#DEVS[@]}" -eq 0 ]; then
   log "unidad $LABEL no presente; nada que hacer"
+  EVENT_KIND="backup.skipped"; SKIP_REASON="no_card"
   exit 0
 fi
 if [ "${#DEVS[@]}" -gt 1 ]; then
   log "ERROR: ${#DEVS[@]} unidades con etiqueta $LABEL (${DEVS[*]}); deja solo una"
+  EVENT_KIND="backup.skipped"; SKIP_REASON="two_cards"
   exit 1
 fi
 DEV="${DEVS[0]}"
@@ -57,6 +87,7 @@ SRC=$(findmnt -n -o SOURCE --target "$MP" || true)
 case "$SRC" in
   /dev/sda*)
     log "ERROR: $LABEL resuelve al disco interno ($SRC); aborto"
+    EVENT_KIND="backup.skipped"; SKIP_REASON="bad_device"
     [ "$OWN_MOUNT" = 1 ] && umount "$MP"
     exit 1
     ;;
@@ -100,6 +131,7 @@ if [ -f /opt/atlas/repo/.env ]; then
 fi
 
 ( cd "$DEST" && sha256sum -- *.tar.gz > SHA256SUMS )
+SIZE=$(du -sb "$DEST" | cut -f1)
 log "tamaño del backup: $(du -sh "$DEST" | cut -f1)"
 
 sync
