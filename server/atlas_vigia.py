@@ -6,8 +6,11 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from datetime import time as dt_time
 from pathlib import Path
@@ -316,10 +319,103 @@ def plan_reminders(events, now, offsets, quiet, seen, late_grace_minutes,
     return out
 
 
-def format_reminder(item: dict, start: datetime.datetime,
+def format_reminder(item: dict, start: datetime,
                     offset: int) -> str:
     title = item.get("summary") or "(sin título)"
     calendar = item.get("calendar") or ""
     suffix = f" — {calendar}" if calendar else ""
     return (f"En {offset} min: {title}{suffix}, "
             f"{start.strftime('%H:%M')}.")
+
+
+def _service_probes() -> dict:
+    services = {}
+    raw = os.environ.get("PANEL_SERVICE_PROBES", "")
+    for chunk in raw.split(","):
+        if "=" not in chunk:
+            continue
+        name, url = chunk.split("=", 1)
+        name, url = name.strip(), url.strip()
+        if not name or not url:
+            continue
+        try:
+            with urllib.request.urlopen(url, timeout=2) as response:
+                services[name] = "up" if response.status < 500 else "down"
+        except urllib.error.HTTPError as exc:
+            services[name] = "up" if exc.code < 500 else "down"
+        except Exception:
+            services[name] = "down"
+    return services
+
+
+def hub_snapshot() -> dict:
+    data = {}
+    try:
+        result = subprocess.run(
+            ["systemctl", "is-active", "atlas-relay.service"],
+            capture_output=True, text=True, timeout=5)
+        data["relay"] = result.stdout.strip() or "desconocido"
+    except Exception:
+        data["relay"] = "desconocido"
+    try:
+        import thermal
+        snapshot = thermal.snapshot()
+        value = (snapshot.get("cpu") or {}).get("max_c")
+        if value is not None:
+            data["temperature"] = value
+    except Exception:
+        pass
+    services = _service_probes()
+    if services:
+        data["services"] = services
+    return data
+
+
+def compose_briefing(events, now, tz, hub, backup, actions) -> str:
+    zone = ZoneInfo(tz)
+    local = now.astimezone(zone)
+    lines = [f"Atlas — resumen del {local.strftime('%d/%m/%Y')}", ""]
+    today = []
+    for item in events:
+        try:
+            moment, all_day = atlas_caldav.resolve_datetime(
+                item.get("start", ""), item.get("start_params", ""), tz)
+        except (ValueError, KeyError):
+            continue
+        if all_day:
+            if isinstance(moment, date) and moment == local.date():
+                today.append((None, item))
+        elif isinstance(moment, datetime) \
+                and moment.astimezone(zone).date() == local.date():
+            today.append((moment.astimezone(zone), item))
+    if today:
+        today.sort(key=lambda pair: (pair[0] is not None,
+                                     pair[0] or datetime.min))
+        lines.append("Agenda:")
+        for moment, item in today:
+            title = item.get("summary") or "(sin título)"
+            calendar = item.get("calendar") or ""
+            stamp = moment.strftime("%H:%M") if moment else "Todo el día"
+            suffix = f" — {calendar}" if calendar else ""
+            lines.append(f"- {stamp} · {title}{suffix}")
+    else:
+        lines.append("Agenda: Sin eventos hoy.")
+    lines.append("")
+    relay = hub.get("relay", "desconocido")
+    lines.append(f"Relay: {'activo' if relay == 'active' else relay}.")
+    if hub.get("temperature") is not None:
+        lines.append(f"Temperatura: {hub['temperature']:.1f} °C.")
+    services = hub.get("services") or {}
+    if services:
+        lines.append("Servicios: " + ", ".join(
+            f"{name} {state}" for name, state in sorted(services.items())) + ".")
+    if backup:
+        lines.append(f"Backup: {backup.get('kind')} "
+                     f"({str(backup.get('at', ''))[:10]}).")
+    else:
+        lines.append("Backup: sin backup registrado.")
+    if actions:
+        lines.append("Últimas 24 h: " + ", ".join(
+            f"{value} {name}" for name, value in sorted(actions.items())) + ".")
+    text = "\n".join(lines)
+    return text[:4000]
