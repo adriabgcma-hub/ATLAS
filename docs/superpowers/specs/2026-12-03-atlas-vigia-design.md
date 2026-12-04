@@ -79,7 +79,7 @@ de ser válido (rotación), se reanuda con `--since=-15min`.
 | SSH fallos | ≥5 fallos del mismo IP en 10 min (opcional) | `SSH: N intentos fallidos desde IP en 10 min.` |
 | sudo interactivo | `TTY=pts/…` (o distinto de `unknown`) | `sudo: USER → COMANDO` |
 | sudo no interactivo | `TTY=unknown`; agrupado por minuto | `sudo (N): COMANDO1 · COMANDO2 …` |
-| Backup | Unidad `atlas-backup.service` | Solo fallo de la unidad; el resultado normal llega por el buzón |
+| Backup | Unidad `atlas-backup.service` | Aviso en directo por el buzón; el journal se usa al arrancar para sembrar el último resultado |
 | Relay | Unidad `atlas-relay.service` | `Relay reiniciado (atlas-relay).` / `Relay FALLÓ (código N).` |
 | Watchdog | Unidad `atlas-health.service` | `Watchdog: relay reiniciado tras fallos.` |
 
@@ -132,7 +132,19 @@ resultado y la duración, sin alterar sus códigos de salida ni sus mensajes:
 - Éxito: `backup.ok` con fecha, tamaño y segundos.
 - Error: `backup.failed` con la última línea del log (redactada).
 - Sin tarjeta / dos tarjetas / dispositivo interno: `backup.skipped` con motivo.
-  Por defecto `skipped` **no** envía mensaje; el resumen diario lo refleja.
+  Por defecto **sí** avisa (`notifySkipped: true`): un backup omitido es una
+  copia que no existe y el usuario debe enterarse en el momento.
+
+Para no depender de que la Vigía ya estuviera viva, al arrancar siembra el
+último resultado leyendo 120 días del journal de `atlas-backup.service`
+(éxito, omisión o `ERROR:`), y mantiene además `last_backup_ok` para avisar si
+no hay copia correcta desde hace más de 8 días. Un fallo de systemd sin línea
+`ERROR:` también cuenta como backup fallido.
+
+La Vigía envía el recordatorio de rotación física (`hub.backup.rotation`):
+domingo 10:00 por defecto, alternando `units` (SD/USB) cada semana según
+`anchor`. Es independiente de los eventos de calendario y sobrevive al cambio
+a Apple Calendar.
 
 ## 5. Calendario y recordatorios
 
@@ -166,8 +178,10 @@ A las **07:30** (configurable), un mensaje de texto:
 1. Agenda de hoy (todo el día primero; luego por hora).
 2. Salud del hub: relay activo/parado, temperatura y ventilador si están
    disponibles, servicios observados por el panel y reinicios recientes.
-3. Último backup: resultado, fecha y edad; aviso si han pasado más de 8 días
-   sin una copia correcta.
+3. Último backup: resultado (OK, omitido con motivo o fallido), fecha y edad,
+   próximo disparo del timer y si la unidad `ATLASBACKUP` está conectada; aviso
+   si han pasado más de 8 días sin una copia correcta. Si hoy toca rotación, la
+   hora y qué unidad conectar.
 4. Resumen de acciones del hub de las últimas 24 h: número de accesos SSH,
    comandos `sudo` y reinicios del relay.
 
@@ -204,7 +218,17 @@ versionado en `deploy/server/vigia.example.json`:
   "hub": {
     "ssh": {"enabled": true, "coalesceSeconds": 60, "failedBurst": 0},
     "sudo": {"enabled": true, "interactive": "individual", "nonInteractive": "grouped"},
-    "backup": {"enabled": true, "notifySkipped": false},
+    "backup": {
+      "enabled": true,
+      "notifySkipped": true,
+      "rotation": {
+        "enabled": true,
+        "weekday": "sunday",
+        "at": "10:00",
+        "units": ["SD", "USB"],
+        "anchor": "2026-12-06"
+      }
+    },
     "relay": {"enabled": true}
   },
   "atlas": {"turnFailures": true, "hefestoUnknown": true, "respectQuiet": true}
@@ -392,8 +416,13 @@ pruebas nuevas se ejecutan solas y las de Rust/frontend no se tocan.
 - Un login SSH produce un único aviso (o uno agrupado) en menos de 15 s.
 - Un `sudo` interactivo produce un aviso con el comando redactado; el no
   interactivo se agrupa por minuto.
-- Éxito y fallo de backup generan su evento; la tarjeta ausente no avisa y
-  aparece en el resumen.
+- Éxito, fallo y omisión de backup generan su evento; la tarjeta ausente avisa
+  salvo que `notifySkipped` sea `false`.
+- El resumen muestra el último resultado aunque la Vigía se instalara después
+  del backup (siembra desde el journal), el próximo disparo y el estado de la
+  unidad; advierte si no hay copia correcta en más de 8 días.
+- El domingo configurado se envía un único recordatorio de rotación, alternando
+  las dos unidades.
 - Un recordatorio se entrega dentro de `pollMinutes + 1` del offset, sin
   duplicados tras reiniciar la Vigía.
 - El resumen de las 07:30 incluye agenda, salud, último backup y acciones de

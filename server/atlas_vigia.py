@@ -30,11 +30,32 @@ DEFAULTS = {
     "hub": {
         "ssh": {"enabled": True, "coalesceSeconds": 60, "failedBurst": 0},
         "sudo": {"enabled": True, "nonInteractive": "grouped"},
-        "backup": {"enabled": True, "notifySkipped": False},
+        "backup": {
+            "enabled": True,
+            "notifySkipped": True,
+            "rotation": {
+                "enabled": True, "weekday": "sunday", "at": "10:00",
+                "units": ["SD", "USB"], "anchor": "2026-12-06",
+            },
+        },
         "relay": {"enabled": True},
     },
     "atlas": {"turnFailures": True, "hefestoUnknown": True, "respectQuiet": True},
 }
+
+WEEKDAYS = {
+    "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
+    "friday": 4, "saturday": 5, "sunday": 6,
+    "lunes": 0, "martes": 1, "miercoles": 2, "miércoles": 2,
+    "jueves": 3, "viernes": 4, "sabado": 5, "sábado": 5, "domingo": 6,
+}
+WEEKDAY_ES = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+SKIP_TEXT = {
+    "no_card": "no había ninguna unidad ATLASBACKUP",
+    "two_cards": "había dos unidades ATLASBACKUP conectadas",
+    "bad_device": "ATLASBACKUP resolvía al disco interno",
+}
+_BACKUP_PREFIX = re.compile(r"^\[atlas-backup \d{2}:\d{2}:\d{2}\]\s*")
 
 
 class ConfigError(Exception):
@@ -83,7 +104,225 @@ def load_config(path: str) -> dict:
     poll = cfg["reminders"]["pollMinutes"]
     if not isinstance(poll, int) or not 1 <= poll <= 120:
         raise ConfigError("reminders.pollMinutes debe estar entre 1 y 120")
+    rotation = cfg["hub"]["backup"].get("rotation")
+    if rotation is not None:
+        if not isinstance(rotation, dict):
+            raise ConfigError("hub.backup.rotation debe ser un objeto")
+        _parse_hhmm(rotation.get("at", "10:00"))
+        weekday = str(rotation.get("weekday", "sunday")).casefold()
+        if weekday not in WEEKDAYS:
+            raise ConfigError(
+                f"hub.backup.rotation.weekday inválido: {weekday!r}")
+        units = rotation.get("units", ["SD", "USB"])
+        if (not isinstance(units, list) or len(units) != 2
+                or not all(isinstance(unit, str) and unit.strip()
+                           for unit in units)):
+            raise ConfigError("hub.backup.rotation.units debe tener 2 nombres")
+        try:
+            date.fromisoformat(str(rotation.get("anchor", "2026-12-06")))
+        except ValueError as exc:
+            raise ConfigError(
+                "hub.backup.rotation.anchor no es una fecha") from exc
     return cfg
+
+
+def _parse_iso(value):
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment
+
+
+def _newer(candidate, current) -> bool:
+    left, right = _parse_iso(candidate), _parse_iso(current)
+    if left and right:
+        return left > right
+    return str(candidate or "") > str(current or "")
+
+
+def _entry_time(entry: dict):
+    raw = entry.get("__REALTIME_TIMESTAMP")
+    if not raw:
+        return None
+    try:
+        return datetime.fromtimestamp(int(raw) / 1_000_000, timezone.utc)
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+def classify_backup_line(message: str):
+    text = _BACKUP_PREFIX.sub("", str(message)).strip()
+    if not text:
+        return None
+    if "backup completado" in text:
+        return "backup.ok", {}
+    if "no presente" in text:
+        return "backup.skipped", {"reason": "no_card"}
+    if "unidades con etiqueta" in text:
+        return "backup.skipped", {"reason": "two_cards"}
+    if "disco interno" in text:
+        return "backup.skipped", {"reason": "bad_device"}
+    if text.startswith("ERROR:"):
+        return "backup.failed", {"error": text[:180]}
+    return None
+
+
+def parse_backup_journal_history(entries):
+    """(último resultado, último OK) a partir de líneas del journal."""
+    outcome = None
+    last_ok = None
+    size = None
+    failed_at = None
+    for entry in entries:
+        message = str(entry.get("MESSAGE") or "")
+        unit = str(entry.get("_SYSTEMD_UNIT") or entry.get("UNIT") or "")
+        if message.startswith("Failed ") and unit == "atlas-backup.service":
+            failed_at = _entry_time(entry)
+            continue
+        if message.startswith("[atlas-backup") and \
+                "tamaño del backup:" in message:
+            size = message.rsplit("tamaño del backup:", 1)[-1].strip()
+            continue
+        result = classify_backup_line(message)
+        if not result:
+            continue
+        moment = _entry_time(entry)
+        if moment is None:
+            continue
+        kind, payload = result
+        if kind == "backup.ok" and size:
+            payload["size_text"] = size
+        size = None
+        item = {"kind": kind, "at": moment.isoformat(), **payload}
+        outcome = item
+        if kind == "backup.ok":
+            last_ok = item
+    if failed_at:
+        generic = {"kind": "backup.failed", "at": failed_at.isoformat(),
+                   "error": "la unidad atlas-backup falló"}
+        if outcome is None:
+            outcome = generic
+        else:
+            outcome_at = _parse_iso(outcome["at"])
+            specific = (outcome.get("kind") == "backup.failed"
+                        and outcome_at is not None
+                        and (failed_at - outcome_at).total_seconds() <= 300)
+            if not specific:
+                outcome = generic
+    return outcome, last_ok
+
+
+def parse_backup_journal(entries) -> dict | None:
+    return parse_backup_journal_history(entries)[0]
+
+
+def backup_next_run():
+    try:
+        proc = subprocess.run(
+            ["systemctl", "list-timers", "atlas-backup.timer",
+             "--output=json", "--no-pager"],
+            capture_output=True, text=True, timeout=10)
+        items = json.loads(proc.stdout or "[]")
+        if items and items[0].get("next"):
+            return datetime.fromtimestamp(
+                int(items[0]["next"]) / 1_000_000, timezone.utc)
+    except (OSError, ValueError, KeyError, TypeError,
+            subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def backup_card_present(path: str = "/dev/disk/by-label/ATLASBACKUP") -> bool:
+    try:
+        return Path(path).exists()
+    except OSError:
+        return False
+
+
+def rotation_units(rotation: dict, day: date) -> tuple[str, str]:
+    anchor = date.fromisoformat(str(rotation.get("anchor", "2026-12-06")))
+    units = list(rotation.get("units") or ["SD", "USB"])
+    index = ((day - anchor).days // 7) % 2
+    return units[index], units[1 - index]
+
+
+def rotation_today(cfg: dict, local_date: date):
+    backup = cfg["hub"]["backup"]
+    rotation = backup.get("rotation") or {}
+    if not backup.get("enabled", True) or not rotation.get("enabled", True):
+        return None
+    weekday = WEEKDAYS.get(str(rotation.get("weekday", "sunday")).casefold())
+    if weekday != local_date.weekday():
+        return None
+    connect, take = rotation_units(rotation, local_date)
+    return connect, take, str(rotation.get("at", "10:00"))
+
+
+def _fmt_moment(moment: datetime, tz: str) -> str:
+    local = moment.astimezone(ZoneInfo(tz))
+    return f"{WEEKDAY_ES[local.weekday()]} {local:%d/%m %H:%M}"
+
+
+def _age_text(moment: datetime, now: datetime, tz: str) -> str:
+    zone = ZoneInfo(tz)
+    days = (now.astimezone(zone).date() - moment.astimezone(zone).date()).days
+    if days <= 0:
+        return "hoy"
+    if days == 1:
+        return "ayer"
+    return f"hace {days} días"
+
+
+def backup_status_lines(backup, now, tz, *, next_backup=None,
+                        card_present=None, last_ok=None) -> list[str]:
+    lines = []
+    if backup and backup.get("kind"):
+        kind = str(backup.get("kind"))
+        at = _parse_iso(backup.get("at"))
+        when = _fmt_moment(at, tz) if at else "?"
+        age = _age_text(at, now, tz) if at else ""
+        if kind == "backup.ok":
+            size = backup.get("size_text")
+            detail = f" · {size}" if size else ""
+            status = f"Backup: OK el {when}{detail} ({age})"
+        elif kind == "backup.failed":
+            error = str(backup.get("error") or "sin detalle")
+            status = f"Backup: FALLÓ el {when} ({age}) — {error}"
+        elif kind == "backup.skipped":
+            reason = SKIP_TEXT.get(str(backup.get("reason")),
+                                   "motivo desconocido")
+            status = f"Backup: OMITIDO el {when} ({age}) — {reason}"
+        else:
+            status = f"Backup: {kind} el {when} ({age})"
+        if next_backup:
+            status += f" · próximo {_fmt_moment(next_backup, tz)}"
+        lines.append(status + ".")
+    else:
+        status = "Backup: sin datos en el journal"
+        if next_backup:
+            status += f" · próximo {_fmt_moment(next_backup, tz)}"
+        lines.append(status + ".")
+    if card_present is True:
+        lines.append("Unidad ATLASBACKUP conectada.")
+    elif card_present is False:
+        lines.append("Unidad ATLASBACKUP no conectada; conéctala antes del "
+                     "próximo backup.")
+    last_ok_at = _parse_iso(last_ok.get("at")) if last_ok else None
+    if backup and backup.get("kind") == "backup.ok":
+        ok_at = _parse_iso(backup.get("at"))
+        if ok_at and (last_ok_at is None or ok_at > last_ok_at):
+            last_ok_at = ok_at
+    if last_ok_at:
+        days = (now.astimezone(ZoneInfo(tz)).date()
+                - last_ok_at.astimezone(ZoneInfo(tz)).date()).days
+        if days > 8:
+            lines.append(f"⚠️ Sin backup correcto desde hace {days} días.")
+    elif backup:
+        lines.append("⚠️ No consta ningún backup correcto en el journal.")
+    return lines
 
 
 SCHEMA = """
@@ -381,7 +620,9 @@ def hub_snapshot() -> dict:
     return data
 
 
-def compose_briefing(events, now, tz, hub, backup, actions) -> str:
+def compose_briefing(events, now, tz, hub, backup, actions, *,
+                     last_ok=None, next_backup=None, card_present=None,
+                     rotation=None) -> str:
     zone = ZoneInfo(tz)
     local = now.astimezone(zone)
     lines = [f"Atlas — resumen del {local.strftime('%d/%m/%Y')}", ""]
@@ -419,11 +660,16 @@ def compose_briefing(events, now, tz, hub, backup, actions) -> str:
     if services:
         lines.append("Servicios: " + ", ".join(
             f"{name} {state}" for name, state in sorted(services.items())) + ".")
-    if backup:
-        lines.append(f"Backup: {backup.get('kind')} "
-                     f"({str(backup.get('at', ''))[:10]}).")
-    else:
-        lines.append("Backup: sin backup registrado.")
+    lines.extend(backup_status_lines(
+        backup, now, tz, next_backup=next_backup,
+        card_present=card_present, last_ok=last_ok))
+    if rotation:
+        connect, take, at = rotation
+        local = now.astimezone(ZoneInfo(tz))
+        hour, minute = _parse_hhmm(at)
+        if (local.hour, local.minute) < (hour, minute):
+            lines.append(f"Rotación hoy a las {at}: conecta la unidad "
+                         f"{connect} y llévate la {take}.")
     if actions:
         lines.append("Últimas 24 h: " + ", ".join(
             f"{value} {name}" for name, value in sorted(actions.items())) + ".")
@@ -470,6 +716,7 @@ class Vigia:
         self.ssh_group = WindowGroup(cfg["hub"]["ssh"]["coalesceSeconds"])
         self.sudo_group = WindowGroup(60)
         self._failed_ssh: dict[str, list[float]] = {}
+        self._last_backup_alert: float | None = None
 
     # -- journal ---------------------------------------------------------
     def handle_entry(self, entry: dict) -> None:
@@ -479,6 +726,9 @@ class Vigia:
         for event in parse_journal_entry(entry):
             payload = event["payload"]
             now = time.monotonic()
+            if event["kind"].startswith("backup."):
+                self._dispatch_backup(event)
+                continue
             if event["kind"] == "ssh":
                 day = self.clock().astimezone(
                     ZoneInfo(self.tz)).date().isoformat()
@@ -542,12 +792,49 @@ class Vigia:
                 self.state.mark_event(str(event_id))
             kind = str(event.get("kind", ""))
             payload = event.get("payload") or {}
+            dispatch = {"kind": kind, "payload": payload,
+                        "at": event.get("at")}
             if kind.startswith("backup."):
-                self.state.meta_set("last_backup", {
-                    "kind": kind, "at": event.get("at"), **payload})
-            self._dispatch({"kind": kind, "payload": payload,
-                            "at": event.get("at")})
+                self._record_backup(kind, event.get("at"), payload)
+                self._dispatch_backup(dispatch)
+            else:
+                self._dispatch(dispatch)
             path.unlink(missing_ok=True)
+
+    def _record_backup(self, kind, at, payload) -> None:
+        at = at or datetime.now(timezone.utc).isoformat()
+        current = self.state.meta_get("last_backup")
+        if current and not _newer(at, current.get("at")):
+            return
+        self.state.meta_set("last_backup",
+                            {"kind": kind, "at": at, **payload})
+        if kind == "backup.ok":
+            self._record_last_ok(at, payload)
+
+    def _record_last_ok(self, at, payload) -> None:
+        ok = self.state.meta_get("last_backup_ok")
+        if ok and not _newer(at, ok.get("at")):
+            return
+        self.state.meta_set("last_backup_ok",
+                            {"kind": "backup.ok", "at": at, **payload})
+
+    def _backup_alerts(self, kind) -> bool:
+        cfg = self.cfg["hub"]["backup"]
+        if not cfg.get("enabled", True):
+            return False
+        if kind == "backup.skipped" and not cfg.get("notifySkipped", True):
+            return False
+        return True
+
+    def _dispatch_backup(self, event) -> None:
+        if not self._backup_alerts(event["kind"]):
+            return
+        now = time.monotonic()
+        if self._last_backup_alert is not None \
+                and now - self._last_backup_alert < 300:
+            return
+        self._last_backup_alert = now
+        self._dispatch(event)
 
     def _dispatch(self, event: dict) -> None:
         kind = event["kind"]
@@ -625,9 +912,81 @@ class Vigia:
         text = compose_briefing(
             self.events, now, self.tz, hub_snapshot(),
             self.state.meta_get("last_backup"),
-            self.state.actions(local.date().isoformat()))
+            self.state.actions(local.date().isoformat()),
+            last_ok=self.state.meta_get("last_backup_ok"),
+            next_backup=backup_next_run(),
+            card_present=backup_card_present(),
+            rotation=rotation_today(self.cfg, local.date()))
         self.notifier.send_all(text)
         self.state.mark(key)
+
+    def maybe_rotation(self, now=None) -> None:
+        backup = self.cfg["hub"]["backup"]
+        rotation = backup.get("rotation") or {}
+        if not backup.get("enabled", True) \
+                or not rotation.get("enabled", True):
+            return
+        now = now or self.clock()
+        local = now.astimezone(ZoneInfo(self.tz))
+        weekday = WEEKDAYS.get(
+            str(rotation.get("weekday", "sunday")).casefold())
+        if weekday != local.weekday():
+            return
+        hour, minute = _parse_hhmm(rotation.get("at", "10:00"))
+        if (local.hour, local.minute) < (hour, minute):
+            return
+        ranges = quiet_ranges(self.cfg["reminders"]["quiet"])
+        if in_quiet(local, ranges):
+            return
+        key = f"rotation:{local.date().isoformat()}"
+        if self.state.seen(key):
+            return
+        connect, take = rotation_units(rotation, local.date())
+        last = self.state.meta_get("last_backup") or {}
+        at = _parse_iso(last.get("at"))
+        same_day = bool(at) and \
+            at.astimezone(ZoneInfo(self.tz)).date() == local.date()
+        if same_day and last.get("kind") == "backup.failed":
+            text = ("Backup: el de esta madrugada falló; revisa "
+                    "`journalctl -u atlas-backup` y reintenta la copia.")
+        elif same_day and last.get("kind") == "backup.skipped" \
+                and last.get("reason") == "no_card":
+            text = (f"Backup: esta madrugada no había unidad. Conecta la "
+                    f"{connect} para el próximo domingo.")
+        else:
+            prefix = ""
+            if same_day and last.get("kind") == "backup.ok":
+                prefix = "Backup completado esta madrugada. "
+            elif same_day and last.get("kind") == "backup.skipped":
+                prefix = "El backup de esta madrugada se omitió. "
+            text = (f"{prefix}Backup: conecta la unidad {connect} y "
+                    f"llévate la {take}.")
+        self.notifier.send_all(text)
+        self.state.mark(key)
+
+    def seed_backup(self) -> None:
+        try:
+            proc = subprocess.run(
+                ["journalctl", "-u", "atlas-backup.service", "-o", "json",
+                 "--since", "-120 days", "--no-pager"],
+                capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return
+        entries = []
+        for line in proc.stdout.splitlines():
+            try:
+                entries.append(json.loads(line))
+            except ValueError:
+                continue
+        outcome, last_ok = parse_backup_journal_history(entries)
+        if last_ok:
+            payload = {key: value for key, value in last_ok.items()
+                       if key not in ("kind", "at")}
+            self._record_last_ok(last_ok["at"], payload)
+        if outcome:
+            payload = {key: value for key, value in outcome.items()
+                       if key not in ("kind", "at")}
+            self._record_backup(outcome["kind"], outcome["at"], payload)
 
     # -- bucle -----------------------------------------------------------
     def run(self) -> None:
@@ -636,6 +995,7 @@ class Vigia:
         thread = threading.Thread(target=self._journal_loop, daemon=True)
         thread.start()
         self.state.purge()
+        self.seed_backup()
         while not self._stop.wait(20):
             self.process_inbox()
             self.flush_groups()
@@ -644,6 +1004,7 @@ class Vigia:
                 self.poll_calendar(now)
             self.fire_reminders(now)
             self.maybe_briefing(now)
+            self.maybe_rotation(now)
 
     def stop(self) -> None:
         self._stop.set()

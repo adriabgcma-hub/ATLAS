@@ -11,7 +11,17 @@
   "hub": {
     "ssh": {"enabled": true, "coalesceSeconds": 60, "failedBurst": 0},
     "sudo": {"enabled": true, "nonInteractive": "grouped"},
-    "backup": {"enabled": true, "notifySkipped": false},
+    "backup": {
+      "enabled": true,
+      "notifySkipped": true,
+      "rotation": {
+        "enabled": true,
+        "weekday": "sunday",
+        "at": "10:00",
+        "units": ["SD", "USB"],
+        "anchor": "2026-12-06"
+      }
+    },
     "relay": {"enabled": true}
   },
   "atlas": {"turnFailures": true, "hefestoUnknown": true, "respectQuiet": true}

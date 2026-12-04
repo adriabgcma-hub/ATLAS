@@ -410,11 +410,13 @@ la captura real con TCC concedido quedó verificada el 2026-11-08.
 - [x] Unidad `deploy/server/atlas-vigia.service`, ejemplo
       `deploy/server/vigia.example.json` y `scripts/deploy-vigia.sh`.
 - [x] El backup y el relay publican eventos en el buzón.
-- [x] Relay desplegado en `atlas-hub` (2026-12-04) con `/v1/health` OK; el
-      buzón `/opt/atlas/repo/temp/vigia-inbox` se crea al primer evento o con
-      `deploy-vigia.sh`.
-- [ ] Instalar `atlas-vigia` en `atlas-hub` con `deploy-vigia.sh` (pide la
-      contraseña de `adria_admin`) y verificación en vivo (requiere permiso).
+- [x] Relay desplegado en `atlas-hub` (2026-12-04) con `/v1/health` OK.
+- [x] `atlas-vigia` instalada y activa en `atlas-hub` (2026-12-04).
+- [x] Backup: siembra del último resultado desde el journal al arrancar,
+      resumen con resultado/edad/próximo disparo/unidad conectada, aviso de
+      omisión por falta de tarjeta y recordatorio semanal de rotación SD/USB.
+- [ ] Desplegar el ajuste de backups y reiniciar `atlas-vigia` (requiere
+      permiso) y verificar el aviso real en el próximo backup (domingo).
 - [ ] Volver el relay al calendario de Apple con `set-icloud-env.sh`
       (script listo; requiere la contraseña de aplicación del usuario).
 

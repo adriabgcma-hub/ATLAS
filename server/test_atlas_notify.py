@@ -84,8 +84,9 @@ class FormatTests(unittest.TestCase):
                           "bytes": 251658240, "seconds": 72})
         self.assertIn("Backup completado", text)
         self.assertIn("240", text)
-        self.assertIsNone(atlas_notify.format_event(
-            "backup.skipped", {"reason": "no_card"}))
+        skipped = atlas_notify.format_event(
+            "backup.skipped", {"reason": "no_card"})
+        self.assertIn("ninguna unidad ATLASBACKUP", skipped)
         self.assertIn("turno fallido", atlas_notify.format_event(
             "atlas.turn_failed", {"code": "http_429", "channel": "telegram"}))
 

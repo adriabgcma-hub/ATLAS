@@ -432,7 +432,9 @@ ssh -t adria_admin@atlas-hub 'sudo install -m 600 -o atlas -g atlas /tmp/atlas-e
   en el calendario `Eventos` de Nextcloud. Se recrean con `sudo python3
   /opt/atlas/repo/scripts/backup-rotation-events.py` (idempotente; lee
   `CALDAV_*` del `.env`; el calendario se puede cambiar con
-  `ATLAS_REMINDER_CALENDAR`).
+  `ATLAS_REMINDER_CALENDAR`). La Vigía envía además el recordatorio por
+  Telegram (`hub.backup.rotation`, domingo 10:00, alternando `units`); es
+  independiente del calendario y sobrevive al cambio a Apple.
 
 ### Atlas Vigía (avisos proactivos)
 
@@ -447,7 +449,19 @@ del relay, recordatorios del calendario y un resumen diario. La unidad está en
   `TELEGRAM_ALLOWED_USER_IDS`, `CALDAV_*`, `RELAY_TIMEZONE` y
   `PANEL_SERVICE_PROBES`.
 - Buzón de eventos: `/opt/atlas/repo/temp/vigia-inbox` (lo escriben el relay y
-  `atlas-backup.sh`). Estado: `/var/lib/atlas-vigia/vigia.db`.
+  `atlas-backup.sh`). Estado: `/var/lib/atlas-vigia/vigia.db`. Al arrancar,
+  siembra el último backup leyendo 120 días del journal de
+  `atlas-backup.service`; luego mantiene el estado con el buzón y el journal.
+- Backup en el resumen y en directo: el resumen diario muestra el último
+  resultado (OK, omitido o fallido), su edad, el próximo disparo del timer y
+  si la unidad `ATLASBACKUP` está conectada; avisa si no hay copia correcta
+  desde hace más de 8 días. El aviso de éxito/fallo/omisión llega en el momento
+  del backup (`notifySkipped` decide si la tarjeta ausente avisa; por defecto
+  sí).
+- Rotación de unidades: `hub.backup.rotation` envía un Telegram los domingos a
+  las 10:00 alternando `units` (por defecto `["SD", "USB"]`, ancla
+  `2026-12-06`: ese domingo toca conectar la SD y llevarse el USB). Si el
+  orden real es el contrario, cambia `anchor` o el orden de `units`.
 - Instalación: `./scripts/deploy-relay.sh` y después `./scripts/deploy-vigia.sh`
   (pide la contraseña de `adria_admin`). No escucha puertos.
 - Operación: `systemctl status atlas-vigia`, `journalctl -u atlas-vigia -f`;
@@ -545,12 +559,13 @@ curl http://atlas-hub.local:8765/v1/health   # NO vale 127.0.0.1
   térmica con `atlas-thermal` (histórico, avisos Telegram, parada y apagado
   ordenado), endpoints `/v1/thermal` y `/v1/hub`, comando `/hub` y tarjeta con
   editor de curva en Hub Panel; `CPUQuota` de Jellyfin (250 %) y Nextcloud
-  (150 %). **Atlas Vigía:** código, unidad y despliegue listos
-  (`scripts/deploy-vigia.sh`) para avisos por Telegram de SSH, `sudo`, backup,
-  relay, recordatorios y resumen diario; pendiente de instalar en el hub.
-- **Pendientes declarados:** desplegar `atlas-vigia` y hacer su verificación en
-  vivo; recuperar el calendario de Apple con `set-icloud-env.sh` (falta una
-  contraseña de aplicación de iCloud); prueba real desde el iPhone fuera de casa
+  (150 %). **Atlas Vigía:** instalada el 2026-12-04 (`enabled`, `active`) para
+  avisos por Telegram de SSH, `sudo`, backup, relay, recordatorios y resumen
+  diario; incluye estado del último backup, aviso de omisión y rotación de
+  unidades.
+- **Pendientes declarados:** verificación en vivo de la Vigía (backup y
+  rotación reales); recuperar el calendario de Apple con `set-icloud-env.sh`
+  (falta una contraseña de aplicación de iCloud); prueba real desde el iPhone fuera de casa
   (Tailscale); revisión de `tailscaled` en cada mantenimiento (aplazada por
   ahora) y soak térmico largo opcional.
 - **Mejoras futuras:** HTTPS con certificado de Tailscale (`tailscale cert`)

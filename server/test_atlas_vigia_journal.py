@@ -56,6 +56,60 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(events[0]["kind"], "watchdog")
 
 
+class BackupJournalTests(unittest.TestCase):
+    def entry(self, message, micros):
+        return {"_SYSTEMD_UNIT": "atlas-backup.service",
+                "MESSAGE": message, "__REALTIME_TIMESTAMP": str(micros)}
+
+    def test_ultimo_ok_con_tamano(self):
+        outcome = atlas_vigia.parse_backup_journal([
+            self.entry("[atlas-backup 03:36:45] tamaño del backup: 237M",
+                       1795919805000000),
+            self.entry("[atlas-backup 03:37:20] backup completado",
+                       1795919840000000),
+        ])
+        self.assertEqual(outcome["kind"], "backup.ok")
+        self.assertEqual(outcome["size_text"], "237M")
+        self.assertTrue(outcome["at"].startswith("2026-11-29"))
+
+    def test_omitido_por_falta_de_tarjeta(self):
+        outcome = atlas_vigia.parse_backup_journal([
+            self.entry("[atlas-backup 03:00:01] unidad ATLASBACKUP no "
+                       "presente; nada que hacer", 1795919801000000)])
+        self.assertEqual(outcome["kind"], "backup.skipped")
+        self.assertEqual(outcome["reason"], "no_card")
+
+    def test_error(self):
+        outcome = atlas_vigia.parse_backup_journal([
+            self.entry("[atlas-backup 03:10:00] ERROR: export vacío de "
+                       "mariadb-data; aborto", 1795919801000000),
+            self.entry("Failed to start Backup de Atlas Hub.",
+                       1795919803000000),
+        ])
+        self.assertEqual(outcome["kind"], "backup.failed")
+        self.assertIn("export vacío", outcome["error"])
+
+    def test_conserva_el_ultimo_ok(self):
+        outcome, last_ok = atlas_vigia.parse_backup_journal_history([
+            self.entry("[atlas-backup 03:37:20] backup completado",
+                       1795919840000000),
+            self.entry("[atlas-backup 03:00:01] unidad ATLASBACKUP no "
+                       "presente; nada que hacer", 1796513600000000),
+        ])
+        self.assertEqual(outcome["kind"], "backup.skipped")
+        self.assertEqual(last_ok["kind"], "backup.ok")
+
+    def test_fallo_sin_linea_especifica(self):
+        outcome = atlas_vigia.parse_backup_journal([
+            self.entry("[atlas-backup 03:37:20] backup completado",
+                       1795919840000000),
+            self.entry("Failed to start Backup de Atlas Hub.",
+                       1796513600000000),
+        ])
+        self.assertEqual(outcome["kind"], "backup.failed")
+        self.assertIn("atlas-backup", outcome["error"])
+
+
 class WindowTests(unittest.TestCase):
     def test_agrupa_y_vacia(self):
         now = [0.0]

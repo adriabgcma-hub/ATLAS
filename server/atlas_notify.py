@@ -188,6 +188,14 @@ def format_event(kind: str, payload: dict) -> str | None:
         return (f"Backup completado: {data.get('stamp')} · "
                 f"{_human_bytes(data.get('bytes'))} · "
                 f"{_human_seconds(data.get('seconds'))}.")
+    if kind == "backup.skipped":
+        messages = {
+            "no_card": "no hay ninguna unidad ATLASBACKUP conectada",
+            "two_cards": "hay dos unidades ATLASBACKUP conectadas; deja solo una",
+            "bad_device": "ATLASBACKUP resuelve al disco interno",
+        }
+        reason = str(data.get("reason") or "")
+        return f"Backup omitido: {messages.get(reason, reason or 'motivo desconocido')}."
     if kind == "backup.failed":
         return f"Backup FALLIDO: {redact(str(data.get('error') or 'sin detalle'))}"
     if kind == "relay":
