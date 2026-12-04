@@ -621,6 +621,13 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 - **Descripción:** servicio independiente `atlas-vigia` que vigila `ssh.service`, los `sudo` interactivos, `atlas-relay.service`, `atlas-backup` y el watchdog; avisa por Telegram con redacción de secretos, rate limit y dedupe en SQLite. Incluye recordatorios de eventos CalDAV con expansión de recurrencias (`RECURRENCE-ID`), resumen diario del hub y seguimiento de tareas de Atlas/Hefesto. El backup publica `backup.ok`/`backup.failed`/`backup.skipped` y el relay publica fallos de turno y tareas desconocidas en el buzón `/opt/atlas/repo/temp/vigia-inbox`. Scripts `deploy-vigia.sh` (unidad systemd, config y self-test) y `set-icloud-env.sh` (volver al calendario de Apple). **Verificación:** 38 pruebas nuevas y 17 de CalDAV en verde, 117 de delegación como regresión, `py_compile` y `bash -n` limpios; relay desplegado el 2026-12-04 con `/v1/health` OK. La Vigía quedó instalada y activa en `atlas-hub` el 2026-12-04; el calendario sigue apuntando a Nextcloud (pendiente de la contraseña de aplicación de iCloud).
 - **Documentación relacionada:** `docs/atlas-hub.md`, `docs/relay-api.md`, `docs/implementation-plan.md`, `docs/superpowers/specs/2026-12-03-atlas-vigia-design.md`, `docs/superpowers/plans/2026-12-03-atlas-vigia.md`.
 
+### Vigía: estado del último backup y rotación de unidades (2026-12-04)
+
+- **Commit:** `75ec29cf4c4ca99b8d9700d31e5013d20607d675` — `feat(vigia): informa del último backup y recuerda la rotación`
+- **Fecha:** `2026-12-04`
+- **Descripción:** la Vigía siembra el último resultado de `atlas-backup` leyendo 120 días del journal al arrancar (éxito, omisión o `ERROR:`) y conserva el último OK para avisar si no hay copia correcta en más de 8 días. El resumen diario muestra resultado, edad, próximo disparo del timer y si la unidad `ATLASBACKUP` está conectada. Las omisiones avisan por defecto (`notifySkipped: true`) y el domingo a las 10:00 se envía un recordatorio de rotación alternando SD/USB (`hub.backup.rotation`). Se evita el aviso duplicado entre el buzón y el fallo de systemd. **Verificación:** 78 pruebas de Vigía y CalDAV en verde; `py_compile` y `git diff --check` limpios. Pendiente de desplegar en `atlas-hub` y reiniciar el servicio.
+- **Documentación relacionada:** `docs/atlas-hub.md` §Backup y §Atlas Vigía, `docs/implementation-plan.md`, `docs/superpowers/specs/2026-12-03-atlas-vigia-design.md`.
+
 ## Plantilla para futuras implementaciones
 
 ### Nombre exacto del commit
