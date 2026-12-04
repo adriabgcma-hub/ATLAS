@@ -7,6 +7,7 @@ import os
 import tempfile
 import time
 import unittest
+import urllib.error
 from unittest import mock
 
 import atlas_relay
@@ -295,6 +296,115 @@ class TokenOptimizationTests(unittest.TestCase):
         self.assertTrue(capped.endswith("(recortado)"))
         self.assertEqual(atlas_relay.cap_tool_result("hefesto_system", "corto"),
                          "corto")
+
+
+class GroqRotationTests(unittest.TestCase):
+    """Round-robin de claves y cadena de modelos ante 429."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="atlas-rotation-")
+        self.addCleanup(self.temp.cleanup)
+        self.brain = make_brain(self.temp.name)
+        self.brain.cfg["groq_keys"] = ["k1", "k2", "k3"]
+        self.brain.cfg["groq_fallback_models"] = []
+
+    @staticmethod
+    def ok_response():
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({
+            "choices": [{"message": {"content": "ok"}}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 1,
+                      "total_tokens": 4},
+        }).encode()
+        return response
+
+    @staticmethod
+    def http_error(code):
+        return urllib.error.HTTPError("https://api.groq.com", code, "x", {}, None)
+
+    def test_rotacion_round_robin_entre_claves(self):
+        with mock.patch("atlas_relay.urllib.request.urlopen",
+                        return_value=self.ok_response()) as urlopen:
+            for _ in range(3):
+                self.brain.groq_completion([{"role": "user", "content": "hola"}])
+        auths = [c[0][0].headers["Authorization"]
+                 for c in urlopen.call_args_list]
+        self.assertEqual(auths, ["Bearer k1", "Bearer k2", "Bearer k3"])
+
+    def test_429_pasa_a_la_siguiente_clave(self):
+        self.brain.cfg["groq_keys"] = ["k1", "k2"]
+        with mock.patch("atlas_relay.urllib.request.urlopen",
+                        side_effect=[self.http_error(429),
+                                     self.ok_response()]) as urlopen:
+            content, _calls, error, _usage = self.brain.groq_completion(
+                [{"role": "user", "content": "hola"}])
+        self.assertEqual((content, error), ("ok", None))
+        self.assertEqual([c[0][0].headers["Authorization"]
+                          for c in urlopen.call_args_list],
+                         ["Bearer k1", "Bearer k2"])
+
+    def test_todas_las_claves_429_pasa_al_siguiente_modelo(self):
+        self.brain.cfg["groq_keys"] = ["k1"]
+        self.brain.cfg["groq_fallback_models"] = ["m2"]
+        messages = [{"role": "user", "content": "hola"}]
+        with mock.patch("atlas_relay.urllib.request.urlopen",
+                        side_effect=[self.http_error(429),
+                                     self.ok_response()]) as urlopen:
+            content, _calls, error, _usage = self.brain.groq_completion(messages)
+        first = json.loads(urlopen.call_args_list[0][0][0].data)
+        second = json.loads(urlopen.call_args_list[1][0][0].data)
+        self.assertEqual((content, error), ("ok", None))
+        self.assertEqual(first["model"], atlas_relay.DEFAULT_GROQ_MODEL)
+        self.assertEqual(second["model"], "m2")
+        self.assertEqual(first["messages"], second["messages"])
+        self.assertEqual(self.brain.token_usage["by_model"]["m2"]["calls"], 1)
+        self.assertNotIn(atlas_relay.DEFAULT_GROQ_MODEL,
+                         self.brain.token_usage["by_model"])
+
+    def test_cadena_agotada_devuelve_http_429(self):
+        self.brain.cfg["groq_keys"] = ["k1", "k2"]
+        self.brain.cfg["groq_fallback_models"] = ["m2", "m3"]
+        with mock.patch("atlas_relay.urllib.request.urlopen",
+                        side_effect=[self.http_error(429)] * 6) as urlopen:
+            _content, _calls, error, _usage = self.brain.groq_completion(
+                [{"role": "user", "content": "hola"}])
+        self.assertEqual(error, "http_429")
+        self.assertEqual(urlopen.call_count, 6)
+
+    def test_5xx_no_cambia_de_modelo(self):
+        self.brain.cfg["groq_keys"] = ["k1"]
+        self.brain.cfg["groq_fallback_models"] = ["m2"]
+        with mock.patch("atlas_relay.urllib.request.urlopen",
+                        side_effect=[self.http_error(500)]) as urlopen:
+            _content, _calls, error, _usage = self.brain.groq_completion(
+                [{"role": "user", "content": "hola"}])
+        self.assertEqual(error, "http_500")
+        self.assertEqual(urlopen.call_count, 1)
+
+    def test_modelo_de_cadena_retirado_se_salta(self):
+        self.brain.cfg["groq_keys"] = ["k1"]
+        self.brain.cfg["groq_fallback_models"] = ["m2", "m3"]
+        with mock.patch("atlas_relay.urllib.request.urlopen",
+                        side_effect=[self.http_error(429),
+                                     self.http_error(404),
+                                     self.ok_response()]) as urlopen:
+            content, _calls, error, _usage = self.brain.groq_completion(
+                [{"role": "user", "content": "hola"}])
+        self.assertEqual((content, error), ("ok", None))
+        last = json.loads(urlopen.call_args_list[-1][0][0].data)
+        self.assertEqual(last["model"], "m3")
+
+    def test_read_env_fallback_models(self):
+        with mock.patch.dict(os.environ,
+                             {"RELAY_DATA_DIR": "temp/atlas-fallback"}):
+            cfg = atlas_relay.read_env()
+        self.assertEqual(cfg["groq_fallback_models"],
+                         list(atlas_relay.DEFAULT_GROQ_FALLBACK_MODELS))
+        with mock.patch.dict(os.environ, {
+                "GROQ_FALLBACK_MODELS": "",
+                "RELAY_DATA_DIR": "temp/atlas-fallback"}):
+            cfg = atlas_relay.read_env()
+        self.assertEqual(cfg["groq_fallback_models"], [])
 
 
 if __name__ == "__main__":

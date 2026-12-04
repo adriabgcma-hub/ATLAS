@@ -328,6 +328,8 @@ Hefesto ni delegarle tareas.
 
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USER_IDS`
 - `GROQ_API_KEY_1..3`, `GROQ_MODEL` (defecto `openai/gpt-oss-120b`),
+  `GROQ_FALLBACK_MODELS` (cadena separada por comas tras 429 en todas las
+  claves; defecto `openai/gpt-oss-20b,qwen/qwen3.8-27b`; vacía = sin cadena),
   `GROQ_TEMPERATURE` (defecto `0.7`, rango `0..2`),
   `GROQ_REASONING_EFFORT` (`low`|`medium`|`high`, defecto `low`; ahorra tokens de
   razonamiento) y `GROQ_MAX_COMPLETION_TOKENS` (defecto `600`, rango `128..4096`)
@@ -371,13 +373,23 @@ conectado al relay, pero el LLM no lo ve hasta que haya herramientas.
 - Cola de eventos: 500 (lo viejo se descarta); historial por sesión: 100
   (a Groq viajan los últimos 6).
 - Los eventos no sobreviven al reinicio; sesiones y offset de Telegram sí.
-- Groq con 3 claves rotativas (401/403/429/5xx/transporte → siguiente).
+- Groq con 3 claves de **organizaciones distintas** (cuotas independientes):
+  rotación **round-robin** en cada llamada y failover al siguiente clave con
+  401/403/429/5xx/transporte. Si las tres claves agotan el modelo con 429, el
+  mismo turno continúa con `GROQ_FALLBACK_MODELS` (mismos `messages`: no se
+  reinicia la tarea ni se re-ejecutan tools); un 404 de un modelo de la cadena
+  se salta y el error final sigue siendo `http_429` si hubo rate limit.
   Incidencia conocida: Cloudflare rechaza el UA de urllib → UA propio.
-- Free tier de `gpt-oss-120b` (2026): 30 RPM, 1.000 RPD, 8.000 TPM y 200.000
-  TPD. Las claves de la misma cuenta comparten cuota. El relay reduce el coste
-  con catálogo compacto (~6,5 KB), contexto volátil al final (caché), batching
-  de `hefesto_system`, `parallel_tool_calls`, `reasoning_effort=low` y respuesta
-  directa de un único efecto trivial. `http_429` y `max_turns` devuelven un
-  mensaje útil en vez de una respuesta vacía.
+- Límites free tier (verificados 2026-12-04): 1.000 RPD / 30 RPM / 8.000 TPM /
+  200.000 TPD **por organización y modelo**, con el catálogo idéntico en las tres
+  orgs. Groq anunció que desde 2026-12-14 serán 10 RPM y 100 RPD por modelo y
+  organización (Whisper baja a 30 min/h y 2 h/día; tokens sin anuncio). Atlas
+  usa tres orgs → hasta 300 RPD en `gpt-oss-120b` y otras 300 en cada modelo de
+  la cadena (`gpt-oss-20b`, `qwen3.8-27b`, ambos con tool calling). El relay
+  reduce el coste con catálogo compacto (~6,5 KB), contexto volátil al final
+  (caché), batching de `hefesto_system`, `parallel_tool_calls`,
+  `reasoning_effort=low` y respuesta directa de un único efecto trivial.
+  `http_429` y `max_turns` devuelven un mensaje útil en vez de una respuesta
+  vacía.
 - Telegram por polling saliente con backoff (5 s→60 s); respuestas por
   `sendMessage` directo, también con la app cerrada.

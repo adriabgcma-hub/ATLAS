@@ -4,7 +4,8 @@
 - Consulta el bot por **polling saliente** (`getUpdates`): nunca abre webhooks,
   no se expone a internet. Responde a Telegram por `sendMessage` directo.
 - Dueño único de sesiones e historial (persistidos en disco).
-- Llama a Groq con 3 API keys rotativas (`openai/gpt-oss-120b` por defecto).
+- Llama a Groq con 3 API keys rotativas (`openai/gpt-oss-120b` por defecto) y
+  cadena de modelos de respaldo ante 429 (`GROQ_FALLBACK_MODELS`).
   Sin system prompt. Sin streaming en v1.
 - Un worker único procesa peticiones en FIFO estricto (Telegram + input local).
 - Sirve eventos por HTTP **solo en la red local** para que la app presente
@@ -112,6 +113,8 @@ _MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
 _MESES_CORTOS = ["ene", "feb", "mar", "abr", "may", "jun", "jul",
                  "ago", "sep", "oct", "nov", "dic"]
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+# Cadena de modelos si el principal agota las tres claves con 429.
+DEFAULT_GROQ_FALLBACK_MODELS = ("openai/gpt-oss-20b", "qwen/qwen3.8-27b")
 GROQ_API = "https://api.groq.com/openai/v1/chat/completions"
 TELEGRAM_API = "https://api.telegram.org"
 # Groq (vía Cloudflare) rechaza el User-Agent por defecto de urllib con 403.
@@ -883,6 +886,12 @@ def read_env() -> dict:
         if value:
             groq_keys.append(value)
     model = os.environ.get("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL
+    fallback_raw = os.environ.get("GROQ_FALLBACK_MODELS")
+    if fallback_raw is None:
+        fallback_models = list(DEFAULT_GROQ_FALLBACK_MODELS)
+    else:
+        fallback_models = [chunk.strip() for chunk in fallback_raw.split(",")
+                           if chunk.strip()]
     temp_raw = os.environ.get("GROQ_TEMPERATURE", "0.7").strip()
     try:
         temperature = float(temp_raw)
@@ -917,6 +926,7 @@ def read_env() -> dict:
         "allowed": allowed,
         "groq_keys": groq_keys,
         "groq_model": model,
+        "groq_fallback_models": fallback_models,
         "groq_temperature": temperature,
         "groq_reasoning_effort": effort_raw,
         "groq_max_completion_tokens": max_tokens,
@@ -973,6 +983,8 @@ class Brain:
     def __init__(self, cfg: dict) -> None:
         self.cfg = cfg
         self.lock = threading.Lock()
+        # Cursor de claves Groq para repartir el día entre organizaciones.
+        self._key_cursor = 0
         self.events: deque[dict] = deque()
         self.seq = 0
         self.jobs: queue.Queue[dict] = queue.Queue()
@@ -2476,7 +2488,7 @@ class Brain:
             self._send_telegram(*telegram_reply)
         return True
 
-    def _account_usage(self, raw: dict) -> dict:
+    def _account_usage(self, raw: dict, model: str) -> dict:
         """Acumula el consumo de un turno y devuelve el delta normalizado."""
         try:
             prompt = int(raw.get("prompt_tokens", 0) or 0)
@@ -2484,7 +2496,6 @@ class Brain:
             total = int(raw.get("total_tokens", 0) or 0)
         except (ValueError, TypeError):
             prompt = completion = total = 0
-        model = self.cfg["groq_model"]
         with self.lock:
             self.token_usage["prompt"] += prompt
             self.token_usage["completion"] += completion
@@ -2499,9 +2510,21 @@ class Brain:
         return {"prompt": prompt, "completion": completion,
                 "total": total, "calls": 1}
 
+    def _key_slot(self, count: int) -> int:
+        """Índice de clave para este turno (round-robin protegido por lock)."""
+        with self.lock:
+            slot = self._key_cursor % count
+            self._key_cursor = (slot + 1) % count
+        return slot
+
     def groq_completion(self, messages: list[dict]
                         ) -> tuple[str | None, list | None, str | None, dict | None]:
-        """Un turno con tools. Devuelve (contenido, tool_calls, error, uso)."""
+        """Un turno con tools. Devuelve (contenido, tool_calls, error, uso).
+
+        Las claves rotan en round-robin. Si las tres del modelo principal
+        devuelven 429, el mismo turno continúa con GROQ_FALLBACK_MODELS sin
+        tocar `messages`: la tarea sigue, no se reinicia.
+        """
         keys = self.cfg["groq_keys"]
         if not keys:
             return (None, None, "no_keys", None)
@@ -2511,51 +2534,71 @@ class Brain:
         except (TypeError, ValueError):
             max_tokens = DEFAULT_MAX_COMPLETION_TOKENS
         max_tokens = max(128, min(4096, max_tokens))
-        body = json.dumps({
-            "model": self.cfg["groq_model"],
-            "temperature": self.cfg["groq_temperature"],
-            "messages": messages,
-            "tools": tool_payload(self.tool_defs()),
-            "tool_choice": "auto",
-            "parallel_tool_calls": True,
-            "reasoning_effort": normalize_reasoning_effort(
-                self.cfg.get("groq_reasoning_effort")),
-            "max_completion_tokens": max_tokens,
-        }).encode("utf-8")
+        primary = self.cfg["groq_model"]
+        fallbacks = [model for model in self.cfg.get("groq_fallback_models") or []
+                     if model and model != primary]
+        models = [primary] + fallbacks
+        start = self._key_slot(len(keys))
+        key_order = keys[start:] + keys[:start]
         last_err = "unknown"
-        for index, key in enumerate(keys):
-            req = urllib.request.Request(
-                GROQ_API, data=body,
-                headers={"Authorization": f"Bearer {key}",
-                         "Content-Type": "application/json",
-                         "User-Agent": USER_AGENT},
-                method="POST",
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=GROQ_TIMEOUT_S) as response:
-                    data = json.load(response)
-                delta = self._account_usage(data.get("usage") or {})
-                dlog(self, "LLM", f"groq completion ok model={self.cfg['groq_model']}",
-                     prompt_tokens=delta["prompt"],
-                     completion_tokens=delta["completion"],
-                     total_tokens=delta["total"])
-                message = (data.get("choices") or [{}])[0].get("message", {})
-                content = (message.get("content") or "").strip() or None
-                calls = message.get("tool_calls") or None
-                if content is None and not calls:
-                    return (None, None, "empty_response", delta)
-                return (content, calls, None, delta)
-            except urllib.error.HTTPError as exc:
-                if exc.code in (401, 403, 429) or 500 <= exc.code < 600:
-                    last_err = f"http_{exc.code}"
-                    if index + 1 < len(keys):
+        rate_limited = False
+        for model_index, model in enumerate(models):
+            if model_index > 0:
+                dlog(self, "LLM", f"fallback model={model} reason=http_429")
+            body = json.dumps({
+                "model": model,
+                "temperature": self.cfg["groq_temperature"],
+                "messages": messages,
+                "tools": tool_payload(self.tool_defs()),
+                "tool_choice": "auto",
+                "parallel_tool_calls": True,
+                "reasoning_effort": normalize_reasoning_effort(
+                    self.cfg.get("groq_reasoning_effort")),
+                "max_completion_tokens": max_tokens,
+            }).encode("utf-8")
+            for index, key in enumerate(key_order):
+                req = urllib.request.Request(
+                    GROQ_API, data=body,
+                    headers={"Authorization": f"Bearer {key}",
+                             "Content-Type": "application/json",
+                             "User-Agent": USER_AGENT},
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=GROQ_TIMEOUT_S) as response:
+                        data = json.load(response)
+                    delta = self._account_usage(data.get("usage") or {}, model)
+                    dlog(self, "LLM",
+                         f"groq completion ok model={model} key={index+1}/{len(keys)}",
+                         prompt_tokens=delta["prompt"],
+                         completion_tokens=delta["completion"],
+                         total_tokens=delta["total"])
+                    message = (data.get("choices") or [{}])[0].get("message", {})
+                    content = (message.get("content") or "").strip() or None
+                    calls = message.get("tool_calls") or None
+                    if content is None and not calls:
+                        return (None, None, "empty_response", delta)
+                    return (content, calls, None, delta)
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 404 and model_index > 0:
+                        # Modelo de la cadena retirado: pasa al siguiente.
+                        last_err = f"http_{exc.code}"
+                        break
+                    if exc.code in (401, 403, 429) or 500 <= exc.code < 600:
+                        last_err = f"http_{exc.code}"
+                        rate_limited = rate_limited or exc.code == 429
                         continue
-                return (None, None, f"http_{exc.code}", None)
-            except Exception:
-                last_err = "unreachable"
-                if index + 1 < len(keys):
+                    return (None, None, f"http_{exc.code}", None)
+                except Exception:
+                    last_err = "unreachable"
                     continue
-                return (None, None, "unreachable", None)
+            else:
+                if last_err != "http_429":
+                    return (None, None, last_err, None)
+                # 429 en todas las claves: prueba el siguiente modelo.
+                continue
+        if rate_limited and last_err != "http_429":
+            last_err = "http_429"
         return (None, None, last_err, None)
 
     # -- worker ----------------------------------------------------------
@@ -3343,7 +3386,9 @@ def main() -> int:
         fail_config("Con bot activo, TELEGRAM_ALLOWED_USER_IDS no puede estar vacío.")
     if not cfg["token"]:
         log("sin TELEGRAM_BOT_TOKEN: Telegram desactivado (canal local + API).")
-    log(f"llm: {status['llm']} ({len(cfg['groq_keys'])} claves).")
+    fallbacks = ", ".join(cfg["groq_fallback_models"]) or "ninguno"
+    log(f"llm: {status['llm']} ({len(cfg['groq_keys'])} claves; "
+        f"fallback: {fallbacks}).")
 
     sysmon = system_monitor.SystemMonitor(
         log_panel=lambda _kind, message: dlog(brain, "PANEL", message))
