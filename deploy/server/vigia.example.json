@@ -1,0 +1,18 @@
+{
+  "reminders": {
+    "enabled": true,
+    "offsets": [30],
+    "pollMinutes": 10,
+    "quiet": ["23:00", "07:00"],
+    "calendars": [],
+    "lateGraceMinutes": 5
+  },
+  "briefing": {"enabled": true, "at": "07:30"},
+  "hub": {
+    "ssh": {"enabled": true, "coalesceSeconds": 60, "failedBurst": 0},
+    "sudo": {"enabled": true, "nonInteractive": "grouped"},
+    "backup": {"enabled": true, "notifySkipped": false},
+    "relay": {"enabled": true}
+  },
+  "atlas": {"turnFailures": true, "hefestoUnknown": true, "respectQuiet": true}
+}

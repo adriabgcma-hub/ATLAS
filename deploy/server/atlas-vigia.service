@@ -1,0 +1,33 @@
+# Unidad systemd de SISTEMA para Atlas Vigía en atlas-hub.
+# Se instala en /etc/systemd/system/ con scripts/deploy-vigia.sh.
+# Lee el journal (grupo systemd-journal) y escribe en temp/ y /var/lib.
+# Secretos: /opt/atlas/repo/.env (dueño atlas, modo 600, NUNCA en Git).
+
+[Unit]
+Description=Atlas Vigía (avisos proactivos)
+Documentation=file:/opt/atlas/repo/docs/atlas-hub.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=atlas
+Group=atlas
+SupplementaryGroups=systemd-journal
+WorkingDirectory=/opt/atlas/repo
+ExecStart=/usr/bin/python3 /opt/atlas/repo/server/atlas_vigia.py
+Restart=always
+RestartSec=5
+RuntimeDirectory=atlas-vigia
+RuntimeDirectoryMode=0750
+StateDirectory=atlas-vigia
+StateDirectoryMode=0750
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=yes
+ReadWritePaths=/opt/atlas/repo/temp /var/lib/atlas-vigia /run/atlas-vigia
+MemoryMax=128M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target
