@@ -64,6 +64,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import NoReturn
 
 import atlas_caldav
+import atlas_notify
 import hefesto
 import system_monitor
 import thermal
@@ -1644,6 +1645,7 @@ class Brain:
                 "request_id": job["request_id"],
                 "session_id": job["session_id"],
                 "task_id": submission["taskId"],
+                "tool_id": "hefesto.echo",
                 "source": job.get("source", "local"),
                 "chat_id": job.get("chat_id"),
             }
@@ -2129,6 +2131,11 @@ class Brain:
             content = "El encargo a Hefesto se canceló."
         else:
             content = "El encargo a Hefesto quedó en un estado desconocido."
+        if state == "unknown":
+            self._emit_vigia("atlas.hefesto_unknown", {
+                "taskId": entry.get("task_id", ""),
+                "toolId": entry.get("tool_id", "hefesto.echo"),
+            })
         with self.lock:
             session = self.sessions.get(entry["session_id"])
             if session is None or session["id"] != self.active_id:
@@ -2562,6 +2569,11 @@ class Brain:
             finally:
                 self.jobs.task_done()
 
+    def _emit_vigia(self, kind: str, payload: dict) -> None:
+        inbox = os.path.join(os.path.dirname(self.cfg["data_dir"]),
+                             "vigia-inbox")
+        atlas_notify.emit_vigia_event(kind, payload, directory=inbox)
+
     def _complete(self, request_id: str, job: dict, text: str,
                   error: str | None, usage: dict | None = None) -> None:
         """Cierra la operación (vía común de stub, LLM y tools)."""
@@ -2620,6 +2632,12 @@ class Brain:
             else:
                 telegram_reply = None
         # Fuera del lock: el envío puede tardar hasta 20 s.
+        if error is not None:
+            self._emit_vigia("atlas.turn_failed", {
+                "requestId": request_id,
+                "channel": job.get("source", "local"),
+                "code": error,
+            })
         if telegram_reply is not None:
             self._send_telegram(*telegram_reply)
 
