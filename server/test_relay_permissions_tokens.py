@@ -330,6 +330,10 @@ class GroqRotationTests(unittest.TestCase):
         auths = [c[0][0].headers["Authorization"]
                  for c in urlopen.call_args_list]
         self.assertEqual(auths, ["Bearer k1", "Bearer k2", "Bearer k3"])
+        with open(self.brain.log_path, encoding="utf-8") as fh:
+            logged = fh.read()
+        for slot in ("key=1/3", "key=2/3", "key=3/3"):
+            self.assertIn(slot, logged)
 
     def test_429_pasa_a_la_siguiente_clave(self):
         self.brain.cfg["groq_keys"] = ["k1", "k2"]

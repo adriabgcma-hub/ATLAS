@@ -2568,8 +2568,9 @@ class Brain:
                     with urllib.request.urlopen(req, timeout=GROQ_TIMEOUT_S) as response:
                         data = json.load(response)
                     delta = self._account_usage(data.get("usage") or {}, model)
+                    key_number = (start + index) % len(keys) + 1
                     dlog(self, "LLM",
-                         f"groq completion ok model={model} key={index+1}/{len(keys)}",
+                         f"groq completion ok model={model} key={key_number}/{len(keys)}",
                          prompt_tokens=delta["prompt"],
                          completion_tokens=delta["completion"],
                          total_tokens=delta["total"])
