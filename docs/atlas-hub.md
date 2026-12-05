@@ -490,6 +490,12 @@ del relay, recordatorios del calendario y un resumen diario. La unidad está en
 - Verificado el 2026-12-04: la siembra dejó `backup.ok` del **29/11 a las
   03:37** (251 MB) como último backup y como último correcto; el relay y la
   Vigía leen Apple (7 calendarios) tras ejecutar `set-icloud-env.sh`.
+- Proactividad 2.0 desplegada el 2026-12-05 (commit `d906cb1`): relay sano tras
+  el despliegue y `atlas-vigia` reiniciada a las 21:51 CET, `active`,
+  `Result=success`, 20,6 MB. El servicio valida la configuración al arrancar;
+  el resumen semanal de los viernes queda armado y se envía en el primer ciclo
+  posterior a las 18:00. Los logs del servicio requieren `sudo` (grupo
+  `systemd-journal`), así que la verificación se hizo por estado y proceso.
 
 ### Prohibiciones explícitas
 
@@ -584,14 +590,16 @@ curl http://atlas-hub.local:8765/v1/health   # NO vale 127.0.0.1
   avisos por Telegram de SSH, `sudo`, backup, relay, recordatorios y resumen
   diario; incluye estado del último backup, aviso de omisión y rotación de
   unidades. **Proactividad 2.0** (recordatorios VTODO, salud del hub, resumen
-  semanal y afinado) implementada en el repositorio el 2026-12-04; pendiente de
-  desplegar y verificar en vivo.
-- **Pendientes declarados:** despliegue de Proactividad 2.0 y verificación en
-  vivo de recordatorios VTODO, salud y resumen semanal; verificación en vivo del
-  primer backup (aviso a las 03:50) y de la rotación (domingo 10:00); prueba
-  real desde el iPhone fuera de casa (Tailscale); revisión de `tailscaled` en
-  cada mantenimiento (aplazada por ahora) y soak térmico largo opcional. El
-  calendario de Apple quedó restaurado el 2026-12-04.
+  semanal y afinado) implementada en el repositorio y desplegada el
+  2026-12-05 con el commit `d906cb1`; `atlas-vigia` quedó `active` con el
+  código nuevo (20,6 MB, `Result=success`).
+- **Pendientes declarados:** verificación funcional en vivo de Proactividad
+  2.0 (recordatorio VTODO con hora, resumen semanal y transición de servicio);
+  verificación en vivo del primer backup (aviso a las 03:50) y de la rotación
+  (domingo 10:00); prueba real desde el iPhone fuera de casa (Tailscale);
+  revisión de `tailscaled` en cada mantenimiento (aplazada por ahora) y soak
+  térmico largo opcional. El calendario de Apple quedó restaurado el
+  2026-12-04.
 - **Mejoras futuras:** HTTPS con certificado de Tailscale (`tailscale cert`)
   para servicios y, con él, ventana propia de Cockpit en Hub Panel; media en
   disco externo cuando la librería crezca.

@@ -650,6 +650,13 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 - **Verificación:** 431 pruebas Python en verde; relay desplegado y `/v1/health` OK; sonda en vivo con tres mensajes seguidos en `atlas-hub`: `key=1/3`, `key=2/3` y `key=3/3`, `/v1/stats` con `calls=3` y `by_model` solo con `openai/gpt-oss-120b`.
 - **Documentación relacionada:** `docs/relay-api.md` §Variables de entorno y §Límites y notas.
 
+### Proactividad 2.0: recordatorios, salud y resumen semanal (2026-12-05)
+
+- **Commit:** `d906cb13d62f89c042e81a8ef6bad882d9b7775d` — `feat(vigia): añade recordatorios, salud y resumen semanal`
+- **Fecha:** `2026-12-05`
+- **Descripción:** **Recordatorios Apple (VTODO):** el cliente CalDAV guarda los componentes por calendario, lee solo los calendarios que anuncian VTODO con un REPORT cada 10 min (expansión del servidor y un reintento sin `expand`), y la Vigía resume hoy/atrasados a las 07:30 y avisa 10 min antes de los que tienen hora (10 min de gracia, silencio 23:00–07:00 y dedupe por UID/fecha). Los recurrentes que el servidor no expande se omiten con un aviso único. **Salud del hub:** cada 5 min sondea `PANEL_SERVICE_PROBES`; una caída o recuperación avisa al momento una sola vez por transición, también de noche. Disco (< 20 GB durante 2 lecturas) y RAM (> 90 % durante 3) solo actualizan flags que el resumen diario muestra con `⚠️`. **Resumen semanal:** viernes a las 18:00 con agenda de 7 días, recordatorios, backup, salud, máximo térmico y acciones. **Afinado:** el resumen diario usa una línea `Salud:` (relay, temperatura, servicios, disco y RAM), ordena agenda → recordatorios → backup → salud → rotación → acciones y omite categorías a cero. La configuración existente se mezcla con los defaults, sin migración. **Verificación:** 470 pruebas Python en verde, `py_compile` y `git diff --check` limpios; commit publicado (`d906cb1`) y relay desplegado con `/v1/health` OK. `atlas-vigia` reiniciada en `atlas-hub` el 2026-12-05 a las 21:51 CET: `active`, `Result=success`, 20,6 MB, con `compose_weekly` presente en el repo desplegado. Los logs del servicio requieren `sudo`; la comprobación se hizo por estado y proceso. Queda la prueba funcional en vivo (recordatorio con hora, resumen semanal y transición de servicio).
+- **Documentación relacionada:** `docs/atlas-hub.md` §Atlas Vigía y §12, `docs/implementation-plan.md` §Proactividad 2.0, `docs/superpowers/specs/2026-12-04-proactividad-2-design.md`.
+
 ## Plantilla para futuras implementaciones
 
 ### Nombre exacto del commit

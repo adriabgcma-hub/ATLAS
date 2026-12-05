@@ -436,10 +436,12 @@ la captura real con TCC concedido quedó verificada el 2026-11-08.
 - [x] Afinado del resumen diario: sección `Salud:`, avisos de umbral, orden
       agenda → recordatorios → backup → salud → rotación → acciones y omisión
       de contadores a cero.
-- [x] Ejemplo de configuración y documentación actualizados; 468 pruebas Python
+- [x] Ejemplo de configuración y documentación actualizados; 470 pruebas Python
       en verde.
-- [ ] Desplegar en `atlas-hub`, reiniciar `atlas-vigia` y verificar en vivo
-      (recordatorio con hora, servicio caído simulado y resumen semanal).
+- [x] Desplegado en `atlas-hub` el 2026-12-05 (commit `d906cb1`): relay sano y
+      `atlas-vigia` reiniciada, `active`, `Result=success`, 20,6 MB.
+- [ ] Verificación funcional en vivo: recordatorio VTODO con hora, resumen
+      semanal y transición de servicio caído/recuperado.
 
 ## Regla de avance
 
