@@ -206,6 +206,10 @@ def format_event(kind: str, payload: dict) -> str | None:
         return None
     if kind == "watchdog":
         return "Watchdog: el relay se reinició tras fallos."
+    if kind == "health.service":
+        if data.get("state") == "down":
+            return f"Servicio caído: {data.get('name')} (no responde)."
+        return f"Servicio recuperado: {data.get('name')}."
     if kind == "atlas.turn_failed":
         return (f"Atlas: turno fallido ({data.get('code')}). "
                 f"Canal: {data.get('channel')}.")

@@ -619,14 +619,14 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 - **Commits:** `686cb87` (spec y plan), `9c3f28b` (librería de avisos), `f562e42` (recurrencias CalDAV), `e6decc0` (configuración y estado), `95aa274` (journal y recordatorios), `4062c4e` (resumen diario), `8000be3` (servicio y bucle), `c782563` (eventos del backup), `0b9b3f7` (eventos del relay), `680e652` (despliegue y manual), `3223255` (calendario Apple), `23c9822` (agrupación de `sudo`)
 - **Fecha:** `2026-12-04`
 - **Descripción:** servicio independiente `atlas-vigia` que vigila `ssh.service`, los `sudo` interactivos, `atlas-relay.service`, `atlas-backup` y el watchdog; avisa por Telegram con redacción de secretos, rate limit y dedupe en SQLite. Incluye recordatorios de eventos CalDAV con expansión de recurrencias (`RECURRENCE-ID`), resumen diario del hub y seguimiento de tareas de Atlas/Hefesto. El backup publica `backup.ok`/`backup.failed`/`backup.skipped` y el relay publica fallos de turno y tareas desconocidas en el buzón `/opt/atlas/repo/temp/vigia-inbox`. Scripts `deploy-vigia.sh` (unidad systemd, config y self-test) y `set-icloud-env.sh` (volver al calendario de Apple). **Verificación:** 38 pruebas nuevas y 17 de CalDAV en verde, 117 de delegación como regresión, `py_compile` y `bash -n` limpios; relay desplegado el 2026-12-04 con `/v1/health` OK. La Vigía quedó instalada y activa en `atlas-hub` el 2026-12-04 y el calendario volvió a Apple ese mismo día (ver la entrada siguiente).
-- **Documentación relacionada:** `docs/atlas-hub.md`, `docs/relay-api.md`, `docs/implementation-plan.md`, `docs/superpowers/specs/2026-12-03-atlas-vigia-design.md`, `docs/superpowers/plans/2026-12-03-atlas-vigia.md`.
+- **Documentación relacionada:** `docs/atlas-hub.md`, `docs/relay-api.md`, `docs/implementation-plan.md`.
 
 ### Vigía: estado del último backup y rotación de unidades (2026-12-04)
 
 - **Commit:** `75ec29cf4c4ca99b8d9700d31e5013d20607d675` — `feat(vigia): informa del último backup y recuerda la rotación`
 - **Fecha:** `2026-12-04`
 - **Descripción:** la Vigía siembra el último resultado de `atlas-backup` leyendo 120 días del journal al arrancar (éxito, omisión o `ERROR:`) y conserva el último OK para avisar si no hay copia correcta en más de 8 días. El resumen diario muestra resultado, edad, próximo disparo del timer y si la unidad `ATLASBACKUP` está conectada. Las omisiones avisan por defecto (`notifySkipped: true`) y el domingo a las 10:00 se envía un recordatorio de rotación alternando SD/USB (`hub.backup.rotation`). Se evita el aviso duplicado entre el buzón y el fallo de systemd. **Verificación:** 78 pruebas de Vigía y CalDAV en verde; `py_compile` y `git diff --check` limpios. Desplegado en `atlas-hub` y servicio reiniciado el 2026-12-04; siembra verificada (`backup.ok` del 29/11 a las 03:37, 251 MB, y `last_backup_ok` igual).
-- **Documentación relacionada:** `docs/atlas-hub.md` §Backup y §Atlas Vigía, `docs/implementation-plan.md`, `docs/superpowers/specs/2026-12-03-atlas-vigia-design.md`.
+- **Documentación relacionada:** `docs/atlas-hub.md` §Backup y §Atlas Vigía, `docs/implementation-plan.md`.
 
 ### Calendario de Apple restaurado para Atlas (2026-12-04)
 
@@ -640,7 +640,7 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 - **Commit:** `7e43e962ad32ee5b69226a5bb73c7a652dac759a` — `fix(vigia): rota a USB/SD y explica el aviso de las 10:00`
 - **Fecha:** `2026-12-04`
 - **Descripción:** la unidad conectada al hub es la **SD** (lector Apple SD Card Reader); el orden por defecto pasa a `["USB", "SD"]` con ancla `2026-12-06`, así el domingo 06/12 el aviso pide conectar el USB y llevarse la SD. El mensaje de las 10:00 explica qué unidad se acaba de usar, los dos pasos de la rotación y en qué unidad se hará la próxima copia; si el backup falló o se omitió, lo dice y no pide cambiar de unidad a ciegas. **Verificación:** 79 pruebas de Vigía y CalDAV en verde; `py_compile` y `git diff --check` limpios.
-- **Documentación relacionada:** `docs/atlas-hub.md` §Backup y §Atlas Vigía, `docs/superpowers/specs/2026-12-03-atlas-vigia-design.md`, `docs/implementation-plan.md`.
+- **Documentación relacionada:** `docs/atlas-hub.md` §Backup y §Atlas Vigía, `docs/implementation-plan.md`.
 
 ### Groq: rotación de claves y cadena de modelos ante 429 (2026-12-04)
 

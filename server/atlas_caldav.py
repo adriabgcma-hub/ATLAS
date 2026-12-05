@@ -141,6 +141,7 @@ class CalDAVClient:
         self.well_known = self.base + "/.well-known/caldav"
         self.home_set = ""
         self.calendars: list[dict] = []
+        self.components: dict[str, set[str]] = {}
 
     def _call(self, url: str, method: str, body: str | None = None,
               depth: str | None = None, timeout: float = 20,
@@ -199,6 +200,37 @@ class CalDAVClient:
                     events.append(parsed)
         return events
 
+    def _todo_report(self, cal_url: str, start: str, end: str,
+                     timeout: float, expand: bool = False) -> list[dict]:
+        data = (f'<C:calendar-data><C:expand start="{start}" end="{end}" />'
+                "</C:calendar-data>"
+                if expand else "<C:calendar-data />")
+        body = f"""<?xml version="1.0" encoding="utf-8" ?>
+        <C:calendar-query xmlns:D="DAV:" xmlns:C="{CALDAV.strip('{}')}">
+          <D:prop><D:getetag />{data}</D:prop>
+          <C:filter><C:comp-filter name="VCALENDAR">
+            <C:comp-filter name="VTODO">
+              <C:time-range start="{start}" end="{end}" />
+            </C:comp-filter>
+          </C:comp-filter></C:filter>
+        </C:calendar-query>"""
+        listing = self._call(cal_url, "REPORT", body, depth="1",
+                             timeout=timeout, retries=1)
+        try:
+            tree = ET.fromstring(listing)
+        except ET.ParseError as exc:
+            raise CalDAVError("respuesta REPORT ilegible") from exc
+        todos: list[dict] = []
+        for response in tree.findall(f"{DAV}response"):
+            data = response.findtext(f".//{CALDAV}calendar-data")
+            if not data:
+                continue
+            for block in split_vtodos(data):
+                parsed = parse_vtodo(block)
+                if parsed:
+                    todos.append(parsed)
+        return todos
+
     def discover(self) -> list[dict]:
         """Autentica y lista calendarios. Devuelve [{id, name}]."""
         # 1. Principal del usuario actual.
@@ -227,13 +259,16 @@ class CalDAVClient:
                              f"""<?xml version="1.0" encoding="utf-8" ?>
                              <D:propfind xmlns:D="DAV:"
                              xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop>
-                             <D:displayname /><D:resourcetype /></D:prop></D:propfind>""",
+                             <D:displayname /><D:resourcetype />
+                             <C:supported-calendar-component-set />
+                             </D:prop></D:propfind>""",
                              depth="1")
         calendars = []
         try:
             tree = ET.fromstring(listing)
         except ET.ParseError as exc:
             raise CalDAVError("listado ilegible") from exc
+        self.components = {}
         for response in tree.findall(f"{DAV}response"):
             href = response.findtext(f"{DAV}href") or ""
             if href.rstrip("/") == self.home_set.rstrip("/"):
@@ -244,8 +279,10 @@ class CalDAVClient:
                 for comp in supported.findall(f"{CALDAV}comp"):
                     if comp.get("name"):
                         types.add(comp.get("name"))
+            if types:
+                self.components[href] = set(types)
             is_calendar = response.find(f".//{CALDAV}calendar") is not None
-            if not is_calendar and "VEVENT" not in types and types:
+            if not is_calendar and types and not (types & {"VEVENT", "VTODO"}):
                 continue
             name = response.findtext(f".//{DAV}displayname") or href.strip("/").split("/")[-1]
             # Colecciones de sistema de Apple (scheduling): sin eventos propios.
@@ -390,6 +427,64 @@ class CalDAVClient:
             filtered.append(e)
         filtered.sort(key=lambda e: e.get("start") or "")
         return filtered
+
+    def todos(self, calendars: list[str] | None = None,
+              days_back: int = 14, days_ahead: int = 7,
+              deadline_s: float = 10.0) -> list[dict]:
+        """Recordatorios (VTODO) abiertos en el rango pedido.
+
+        Solo consulta calendarios que anuncian VTODO; si el servidor no lo
+        anuncia, usa los nombres indicados o los que se llaman
+        Recordatorios/Reminders. Un REPORT por calendario, con un reintento
+        sin `expand` si el servidor rechaza la expansión.
+        """
+        if not self.home_set:
+            self.discover()
+        requested = {str(name).casefold() for name in (calendars or [])}
+        if requested:
+            targets = [c for c in self.calendars
+                       if str(c.get("name", "")).casefold() in requested]
+        else:
+            targets = [c for c in self.calendars
+                       if "VTODO" in self.components.get(c["id"], set())]
+            if not targets:
+                targets = [c for c in self.calendars if any(
+                    token in str(c.get("name", "")).casefold()
+                    for token in ("recordatorios", "reminders"))]
+        targets = [c for c in targets if not _is_trashbin(c)]
+        now = datetime.datetime.now(datetime.timezone.utc)
+        start = now - datetime.timedelta(days=max(1, days_back))
+        end = now + datetime.timedelta(days=max(1, days_ahead))
+        start_s = start.strftime("%Y%m%dT%H%M%SZ")
+        end_s = end.strftime("%Y%m%dT%H%M%SZ")
+        started = time.monotonic()
+        start_day = start.strftime("%Y%m%d")
+        end_day = end.strftime("%Y%m%d")
+        out: list[dict] = []
+        for calendar in targets:
+            remaining = deadline_s - (time.monotonic() - started)
+            if remaining <= 1:
+                break
+            url = _absolute(self.base, calendar["id"])
+            try:
+                items = self._todo_report(
+                    url, start_s, end_s,
+                    timeout=min(10.0, remaining), expand=True)
+            except CalDAVError:
+                try:
+                    items = self._todo_report(
+                        url, start_s, end_s,
+                        timeout=min(10.0, remaining))
+                except CalDAVError:
+                    continue
+            for item in items:
+                raw = item.get("due") or item.get("start")
+                if not raw or not start_day <= raw[:8] <= end_day:
+                    continue
+                item["calendar"] = calendar["name"]
+                out.append(item)
+        out.sort(key=lambda item: item.get("due") or item.get("start") or "")
+        return out
 
     def collection_url(self, calendar_id: str) -> str:
         """URL de la colección (redescubre si el id no está en caché)."""
@@ -550,6 +645,57 @@ def parse_vevent(block: str) -> dict | None:
         "location": fields.get("location", ""),
         "recurrence_id": fields.get("recurrence_id", ""),
         "recurrence_params": params.get("recurrence_id", ""),
+    }
+
+
+def split_vtodos(ical: str) -> list[str]:
+    unfolded = []
+    for line in ical.replace("\r\n", "\n").split("\n"):
+        if line[:1] in (" ", "\t") and unfolded:
+            unfolded[-1] += line[1:]
+        else:
+            unfolded.append(line)
+    blocks, current = [], []
+    inside = False
+    for line in unfolded:
+        if line == "BEGIN:VTODO":
+            inside, current = True, []
+        elif line == "END:VTODO" and inside:
+            blocks.append(current)
+            inside = False
+        elif inside:
+            current.append(line)
+    return ["\n".join(block) for block in blocks]
+
+
+def parse_vtodo(block: str) -> dict | None:
+    fields: dict[str, str] = {}
+    params: dict[str, str] = {}
+    for line in block.split("\n"):
+        if ":" not in line:
+            continue
+        name, _, value = line.partition(":")
+        key = name.split(";")[0]
+        if key in ("UID", "SUMMARY", "DUE", "DTSTART", "STATUS", "COMPLETED",
+                   "PRIORITY", "RECURRENCE-ID", "RRULE"):
+            norm = key.lower().replace("-", "_")
+            fields[norm] = value.strip()
+            params[norm] = name[len(key):]
+    if "uid" not in fields:
+        return None
+    return {
+        "uid": fields.get("uid", ""),
+        "summary": fields.get("summary", ""),
+        "due": fields.get("due", ""),
+        "due_params": params.get("due", ""),
+        "start": fields.get("dtstart", ""),
+        "start_params": params.get("dtstart", ""),
+        "status": fields.get("status", ""),
+        "completed": fields.get("completed", ""),
+        "priority": fields.get("priority", ""),
+        "recurrence_id": fields.get("recurrence_id", ""),
+        "recurrence_params": params.get("recurrence_id", ""),
+        "rrule": fields.get("rrule", ""),
     }
 
 

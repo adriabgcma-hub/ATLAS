@@ -20,13 +20,22 @@ from zoneinfo import ZoneInfo
 
 import atlas_caldav
 import atlas_notify
+import thermal
 
 DEFAULTS = {
     "reminders": {
         "enabled": True, "offsets": [30], "pollMinutes": 10,
         "quiet": ["23:00", "07:00"], "calendars": [], "lateGraceMinutes": 5,
     },
-    "briefing": {"enabled": True, "at": "07:30"},
+    "briefing": {
+        "enabled": True, "at": "07:30",
+        "weekly": {"enabled": True, "weekday": "friday", "at": "18:00"},
+    },
+    "todos": {
+        "enabled": True, "calendars": [], "advanceMinutes": 10,
+        "lateGraceMinutes": 10, "overdueDays": 14, "maxItems": 5,
+        "respectQuiet": True,
+    },
     "hub": {
         "ssh": {"enabled": True, "coalesceSeconds": 60, "failedBurst": 0},
         "sudo": {"enabled": True, "nonInteractive": "grouped"},
@@ -39,6 +48,11 @@ DEFAULTS = {
             },
         },
         "relay": {"enabled": True},
+        "health": {
+            "enabled": True, "intervalMinutes": 5, "services": True,
+            "diskFreeGb": 20, "ramUsedPct": 90,
+            "diskChecks": 2, "ramChecks": 3,
+        },
     },
     "atlas": {"turnFailures": True, "hefestoUnknown": True, "respectQuiet": True},
 }
@@ -95,6 +109,48 @@ def load_config(path: str) -> dict:
             raise ConfigError("la configuración debe ser un objeto")
     cfg = _merge(DEFAULTS, data)
     _parse_hhmm(cfg["briefing"]["at"])
+    weekly = cfg["briefing"].get("weekly")
+    if not isinstance(weekly, dict):
+        raise ConfigError("briefing.weekly debe ser un objeto")
+    _parse_hhmm(weekly.get("at", "18:00"))
+    weekly_day = str(weekly.get("weekday", "friday")).casefold()
+    if weekly_day not in WEEKDAYS:
+        raise ConfigError(f"briefing.weekly.weekday inválido: {weekly_day!r}")
+    todos = cfg["todos"]
+    if not isinstance(todos, dict):
+        raise ConfigError("todos debe ser un objeto")
+    todo_calendars = todos.get("calendars", [])
+    if not isinstance(todo_calendars, list) or not all(
+            isinstance(name, str) and name.strip() for name in todo_calendars):
+        raise ConfigError("todos.calendars debe ser una lista de nombres")
+    for key, low, high in (("advanceMinutes", 0, 1440),
+                           ("lateGraceMinutes", 0, 120),
+                           ("overdueDays", 1, 365),
+                           ("maxItems", 1, 20)):
+        value = todos.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) \
+                or not low <= value <= high:
+            raise ConfigError(f"todos.{key} debe estar entre {low} y {high}")
+    health = cfg["hub"].get("health")
+    if not isinstance(health, dict):
+        raise ConfigError("hub.health debe ser un objeto")
+    interval = health.get("intervalMinutes")
+    if isinstance(interval, bool) or not isinstance(interval, int) \
+            or not 1 <= interval <= 60:
+        raise ConfigError("hub.health.intervalMinutes debe estar entre 1 y 60")
+    disk_gb = health.get("diskFreeGb")
+    if isinstance(disk_gb, bool) or not isinstance(disk_gb, (int, float)) \
+            or disk_gb <= 0:
+        raise ConfigError("hub.health.diskFreeGb debe ser positivo")
+    ram = health.get("ramUsedPct")
+    if isinstance(ram, bool) or not isinstance(ram, (int, float)) \
+            or not 1 <= ram <= 100:
+        raise ConfigError("hub.health.ramUsedPct debe estar entre 1 y 100")
+    for key in ("diskChecks", "ramChecks"):
+        value = health.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) \
+                or not 1 <= value <= 10:
+            raise ConfigError(f"hub.health.{key} debe estar entre 1 y 10")
     for quiet in cfg["reminders"]["quiet"]:
         _parse_hhmm(quiet)
     offsets = cfg["reminders"]["offsets"]
@@ -577,6 +633,96 @@ def format_reminder(item: dict, start: datetime,
             f"{start.strftime('%H:%M')}.")
 
 
+def open_todos(todos):
+    return [item for item in todos or []
+            if str(item.get("status", "")).upper()
+            not in ("COMPLETED", "CANCELLED")
+            and not item.get("completed")]
+
+
+def _todo_moment(item, tz):
+    value = item.get("due") or item.get("start")
+    params = (item.get("due_params") if item.get("due")
+              else item.get("start_params"))
+    if not value:
+        return None, True
+    return atlas_caldav.resolve_datetime(value, params or "", tz)
+
+
+def plan_todo_alerts(todos, now, advance, late_grace, quiet, seen,
+                     tz="Europe/Madrid"):
+    ranges = quiet_ranges(quiet) if quiet else []
+    zone = ZoneInfo(tz)
+    local_now = now.astimezone(zone)
+    out = []
+    for item in open_todos(todos):
+        try:
+            moment, all_day = _todo_moment(item, tz)
+        except (ValueError, KeyError):
+            continue
+        if all_day or not isinstance(moment, datetime):
+            continue
+        due = moment.astimezone(zone)
+        if local_now < due - timedelta(minutes=advance):
+            continue
+        if local_now > due + timedelta(minutes=late_grace):
+            continue
+        key = (f"todo:{item.get('uid', '')}:"
+               f"{moment.astimezone(timezone.utc).isoformat()}:{advance}")
+        if key in seen or in_quiet(due, ranges):
+            continue
+        out.append({"key": key, "todo": item, "due": due,
+                    "late": local_now > due})
+    return out
+
+
+def format_todo_alert(item, due, late):
+    title = item.get("summary") or "(sin título)"
+    verb = "venció" if late else "vence"
+    return f"Recordatorio: «{title}» {verb} a las {due.strftime('%H:%M')}."
+
+
+def _clip_title(title, limit=60):
+    return title if len(title) <= limit else title[:limit - 1] + "…"
+
+
+def todo_summary_lines(todos, now, tz, overdue_days, max_items):
+    zone = ZoneInfo(tz)
+    local = now.astimezone(zone)
+    today, overdue = [], []
+    for item in open_todos(todos):
+        try:
+            moment, all_day = _todo_moment(item, tz)
+        except (ValueError, KeyError):
+            continue
+        if moment is None:
+            continue
+        day = moment if all_day else moment.astimezone(zone).date()
+        if isinstance(day, datetime):
+            day = day.date()
+        if day == local.date():
+            today.append((item, moment))
+        elif local.date() - timedelta(days=overdue_days) <= day < local.date():
+            overdue.append((item, moment))
+    if not today and not overdue:
+        return []
+    parts = []
+    if today:
+        titles = [_clip_title(item.get("summary") or "(sin título)")
+                  for item, _ in today[:max_items]]
+        extra = len(today) - len(titles)
+        body = ", ".join(titles) + (f" +{extra} más" if extra else "")
+        parts.append(f"{len(today)} para hoy ({body})")
+    if overdue:
+        titles = [_clip_title(item.get("summary") or "(sin título)")
+                  for item, _ in overdue[:max_items]]
+        extra = len(overdue) - len(titles)
+        body = ", ".join(titles) + (f" +{extra} más" if extra else "")
+        label = "atrasado" if len(overdue) == 1 else "atrasados"
+        parts.append(f"{len(overdue)} {label} ({body})")
+    return ["Recordatorios: " + " · ".join(parts) + "."]
+
+
 def _service_probes() -> dict:
     services = {}
     raw = os.environ.get("PANEL_SERVICE_PROBES", "")
@@ -607,11 +753,18 @@ def hub_snapshot() -> dict:
     except Exception:
         data["relay"] = "desconocido"
     try:
-        import thermal
         snapshot = thermal.snapshot()
         value = (snapshot.get("cpu") or {}).get("max_c")
         if value is not None:
             data["temperature"] = value
+    except Exception:
+        pass
+    try:
+        resources = thermal.resources()
+        if resources.get("disk_free_b") is not None:
+            data["disk_free_gb"] = resources["disk_free_b"] / 1e9
+        if resources.get("mem_used_pct") is not None:
+            data["ram_used_pct"] = resources["mem_used_pct"]
     except Exception:
         pass
     services = _service_probes()
@@ -622,7 +775,8 @@ def hub_snapshot() -> dict:
 
 def compose_briefing(events, now, tz, hub, backup, actions, *,
                      last_ok=None, next_backup=None, card_present=None,
-                     rotation=None) -> str:
+                     rotation=None, todos=None, health_flags=None,
+                     todo_overdue_days=14, todo_max_items=5) -> str:
     zone = ZoneInfo(tz)
     local = now.astimezone(zone)
     lines = [f"Atlas — resumen del {local.strftime('%d/%m/%Y')}", ""]
@@ -651,18 +805,35 @@ def compose_briefing(events, now, tz, hub, backup, actions, *,
             lines.append(f"- {stamp} · {title}{suffix}")
     else:
         lines.append("Agenda: Sin eventos hoy.")
+    lines.extend(todo_summary_lines(
+        todos or [], now, tz, todo_overdue_days, todo_max_items))
     lines.append("")
-    relay = hub.get("relay", "desconocido")
-    lines.append(f"Relay: {'activo' if relay == 'active' else relay}.")
-    if hub.get("temperature") is not None:
-        lines.append(f"Temperatura: {hub['temperature']:.1f} °C.")
-    services = hub.get("services") or {}
-    if services:
-        lines.append("Servicios: " + ", ".join(
-            f"{name} {state}" for name, state in sorted(services.items())) + ".")
     lines.extend(backup_status_lines(
         backup, now, tz, next_backup=next_backup,
         card_present=card_present, last_ok=last_ok))
+    health = []
+    relay = hub.get("relay", "desconocido")
+    health.append("relay " + ("activo" if relay == "active" else relay))
+    if hub.get("temperature") is not None:
+        health.append(f"temperatura {hub['temperature']:.1f} °C")
+    services = hub.get("services") or {}
+    if services:
+        health.append(", ".join(
+            f"{name} {state}" for name, state in sorted(services.items())))
+    if hub.get("disk_free_gb") is not None:
+        health.append(f"disco {hub['disk_free_gb']:.0f} GB libres")
+    if hub.get("ram_used_pct") is not None:
+        health.append(f"RAM {hub['ram_used_pct']} %")
+    lines.append("Salud: " + " · ".join(health) + ".")
+    flags = health_flags or {}
+    if flags.get("disk_low") and hub.get("disk_free_gb") is not None:
+        lines.append(
+            f"⚠️ Disco bajo: {hub['disk_free_gb']:.0f} GB libres "
+            f"(umbral {flags.get('disk_threshold_gb', 20):g}).")
+    if flags.get("ram_high") and hub.get("ram_used_pct") is not None:
+        lines.append(
+            f"⚠️ RAM alta: {hub['ram_used_pct']} % "
+            f"(umbral {flags.get('ram_threshold_pct', 90):g}).")
     if rotation:
         connect, take, at = rotation
         local = now.astimezone(ZoneInfo(tz))
@@ -670,11 +841,111 @@ def compose_briefing(events, now, tz, hub, backup, actions, *,
         if (local.hour, local.minute) < (hour, minute):
             lines.append(f"Rotación hoy a las {at}: conecta la unidad "
                          f"{connect} y llévate la {take}.")
-    if actions:
+    pending = {name: value for name, value in (actions or {}).items() if value}
+    if pending:
         lines.append("Últimas 24 h: " + ", ".join(
-            f"{value} {name}" for name, value in sorted(actions.items())) + ".")
+            f"{value} {name}" for name, value in sorted(pending.items())) + ".")
     text = "\n".join(lines)
     return text[:4000]
+
+
+def compose_weekly(events, todos, now, tz, hub, backup, actions,
+                   thermal_max, *, last_ok=None, next_backup=None,
+                   card_present=None) -> str:
+    zone = ZoneInfo(tz)
+    local = now.astimezone(zone)
+    first = local.date()
+    last = first + timedelta(days=6)
+    lines = [f"Atlas — resumen semanal "
+             f"({first.strftime('%d/%m')}–{last.strftime('%d/%m')})", ""]
+    if events is None:
+        lines.append("Agenda: no disponible.")
+    else:
+        groups: dict[date, list] = {}
+        for item in events:
+            try:
+                moment, all_day = atlas_caldav.resolve_datetime(
+                    item.get("start", ""), item.get("start_params", ""), tz)
+            except (ValueError, KeyError):
+                continue
+            day = moment if all_day else moment.astimezone(zone).date()
+            if isinstance(day, datetime):
+                day = day.date()
+            if first <= day <= last:
+                groups.setdefault(day, []).append((moment, item))
+        if groups:
+            lines.append("Agenda de la semana:")
+            for day in sorted(groups):
+                entries = groups[day]
+                entries.sort(key=lambda pair: (
+                    pair[0].timestamp() if isinstance(pair[0], datetime) else 0))
+                parts = []
+                for moment, item in entries:
+                    title = item.get("summary") or "(sin título)"
+                    if isinstance(moment, datetime):
+                        parts.append(
+                            f"{moment.astimezone(zone).strftime('%H:%M')} "
+                            f"{title}")
+                    else:
+                        parts.append(title)
+                lines.append(
+                    f"· {WEEKDAY_ES[day.weekday()]} {day.strftime('%d')}: "
+                    + " · ".join(parts))
+        else:
+            lines.append("Agenda: sin eventos.")
+    week_count = overdue_count = 0
+    for item in open_todos(todos):
+        try:
+            moment, all_day = _todo_moment(item, tz)
+        except (ValueError, KeyError):
+            continue
+        if moment is None:
+            continue
+        day = moment if all_day else moment.astimezone(zone).date()
+        if isinstance(day, datetime):
+            day = day.date()
+        if first <= day <= last:
+            week_count += 1
+        elif day < first:
+            overdue_count += 1
+    if week_count or overdue_count:
+        parts = []
+        if week_count:
+            parts.append(f"{week_count} esta semana")
+        if overdue_count:
+            label = "atrasado" if overdue_count == 1 else "atrasados"
+            parts.append(f"{overdue_count} {label}")
+        lines.append("Recordatorios: " + " · ".join(parts) + ".")
+    lines.extend(backup_status_lines(
+        backup, now, tz, next_backup=next_backup,
+        card_present=card_present, last_ok=last_ok))
+    health = []
+    services = (hub or {}).get("services") or {}
+    if services:
+        down = [name for name, state in sorted(services.items())
+                if state != "up"]
+        health.append("servicios: " + ", ".join(down) + " down"
+                      if down else "servicios al día")
+    if (hub or {}).get("disk_free_gb") is not None:
+        health.append(f"disco {hub['disk_free_gb']:.0f} GB")
+    if (hub or {}).get("ram_used_pct") is not None:
+        health.append(f"RAM {hub['ram_used_pct']} %")
+    if thermal_max is not None:
+        health.append(f"temperatura máx. {thermal_max:.0f} °C")
+    if health:
+        lines.append("Salud: " + " · ".join(health) + ".")
+    pending = {name: value for name, value in (actions or {}).items() if value}
+    if pending:
+        labels = {"relay_restarts": "reinicios del relay"}
+        order = {"ssh": 0, "sudo": 1, "relay_restarts": 2}
+        lines.append("Acciones: " + " · ".join(
+            f"{value} {labels.get(name, name)}"
+            for name, value in sorted(
+                pending.items(), key=lambda pair: order.get(pair[0], 9))) + ".")
+    text = "\n".join(lines)
+    if len(text) > 4000:
+        text = text[:3960].rsplit("\n", 1)[0] + "\n… (resumen recortado)"
+    return text
 
 
 class Backoff:
@@ -709,8 +980,14 @@ class Vigia:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.events: list[dict] = []
         self.events_at = 0.0
+        self.todos: list[dict] = []
+        self.todos_at = 0.0
         self.next_poll = 0.0
+        self.next_todos = 0.0
+        self.next_health = 0.0
         self.next_discover = 0.0
+        self._todo_failures = 0
+        self._todo_fail_notified = False
         self.backoff = Backoff(cfg["reminders"]["pollMinutes"] * 60)
         self._stop = threading.Event()
         self.ssh_group = WindowGroup(cfg["hub"]["ssh"]["coalesceSeconds"])
@@ -881,6 +1158,37 @@ class Vigia:
                     f"Calendario: iCloud no responde ({exc}); "
                     f"recordatorios en pausa hasta {delay // 60} min.")
 
+    def poll_todos(self, now=None) -> None:
+        cfg = self.cfg["todos"]
+        if not self.client or not cfg.get("enabled", True):
+            return
+        now = now or self.clock()
+        interval = self.cfg["reminders"]["pollMinutes"] * 60
+        try:
+            items = self.client.todos(
+                calendars=cfg.get("calendars") or [],
+                days_back=cfg.get("overdueDays", 14), days_ahead=7,
+                deadline_s=10.0)
+            recurring = [item for item in items if item.get("rrule")]
+            self.todos = open_todos(
+                [item for item in items if not item.get("rrule")])
+            self.todos_at = time.monotonic()
+            self.next_todos = time.monotonic() + interval
+            self._todo_failures = 0
+            self._todo_fail_notified = False
+            if recurring and not self.state.meta_get("todos:rrule_notice"):
+                self.notifier.send_all(
+                    f"Recordatorios recurrentes: {len(recurring)} omitidos "
+                    "(el servidor no los expande).")
+                self.state.meta_set("todos:rrule_notice", now.isoformat())
+        except Exception:
+            self._todo_failures += 1
+            self.next_todos = time.monotonic() + interval
+            if self._todo_failures >= 3 and not self._todo_fail_notified:
+                self.notifier.send_all(
+                    "Recordatorios: no se pudieron leer (CalDAV).")
+                self._todo_fail_notified = True
+
     def fire_reminders(self, now=None) -> None:
         if not self.events:
             return
@@ -896,6 +1204,73 @@ class Vigia:
                 item["event"], item["start"], item["offset"]))
             self.state.mark(item["key"])
 
+    def fire_todo_alerts(self, now=None) -> None:
+        cfg = self.cfg["todos"]
+        if not self.client or not cfg.get("enabled", True) or not self.todos:
+            return
+        now = now or self.clock()
+        quiet = (self.cfg["reminders"]["quiet"]
+                 if cfg.get("respectQuiet", True) else [])
+        items = plan_todo_alerts(
+            self.todos, now, cfg.get("advanceMinutes", 10),
+            cfg.get("lateGraceMinutes", 10), quiet, set(), self.tz)
+        for item in items:
+            if self.state.seen(item["key"]):
+                continue
+            self.notifier.send_all(
+                format_todo_alert(item["todo"], item["due"], item["late"]))
+            self.state.mark(item["key"])
+
+    def _health_counter(self, name, active, checks, flag_key):
+        count_key = f"health:{name}_count"
+        count = int(self.state.meta_get(count_key, 0) or 0)
+        count = count + 1 if active else 0
+        self.state.meta_set(count_key, count)
+        if count >= checks:
+            self.state.meta_set(flag_key, True)
+        elif count == 0:
+            self.state.meta_set(flag_key, False)
+
+    def health_check(self, now=None) -> None:
+        cfg = self.cfg["hub"]["health"]
+        if not cfg.get("enabled", True):
+            return
+        now = now or self.clock()
+        if cfg.get("services", True):
+            current = _service_probes()
+            previous = self.state.meta_get("health:services")
+            if previous is not None:
+                for name, status in current.items():
+                    before = previous.get(name)
+                    if before is None or before == status:
+                        continue
+                    self._dispatch({"kind": "health.service", "payload": {
+                        "name": name, "state": status}})
+            if current:
+                self.state.meta_set("health:services", current)
+        try:
+            resources = thermal.resources()
+        except Exception:
+            resources = {}
+        free = resources.get("disk_free_b")
+        self._health_counter(
+            "disk", free is not None and free < cfg.get("diskFreeGb", 20) * 1e9,
+            cfg.get("diskChecks", 2), "health:disk_low")
+        ram = resources.get("mem_used_pct")
+        self._health_counter(
+            "ram", ram is not None and ram > cfg.get("ramUsedPct", 90),
+            cfg.get("ramChecks", 3), "health:ram_high")
+
+    def maybe_health(self, now=None) -> None:
+        cfg = self.cfg["hub"]["health"]
+        if not cfg.get("enabled", True):
+            return
+        if time.monotonic() < self.next_health:
+            return
+        self.next_health = time.monotonic() + \
+            cfg.get("intervalMinutes", 5) * 60
+        self.health_check(now)
+
     def maybe_briefing(self, now=None) -> None:
         if not self.cfg["briefing"]["enabled"]:
             return
@@ -909,6 +1284,19 @@ class Vigia:
             return
         if not self.events or time.monotonic() - self.events_at > 900:
             self.poll_calendar(now)
+        if self.cfg["todos"].get("enabled", True) and \
+                (not self.todos_at or time.monotonic() - self.todos_at > 900):
+            self.poll_todos(now)
+        todos = self.todos if self.cfg["todos"].get("enabled", True) else []
+        health_cfg = self.cfg["hub"]["health"]
+        health_flags = None
+        if health_cfg.get("enabled", True):
+            health_flags = {
+                "disk_low": bool(self.state.meta_get("health:disk_low")),
+                "ram_high": bool(self.state.meta_get("health:ram_high")),
+                "disk_threshold_gb": health_cfg.get("diskFreeGb", 20),
+                "ram_threshold_pct": health_cfg.get("ramUsedPct", 90),
+            }
         text = compose_briefing(
             self.events, now, self.tz, hub_snapshot(),
             self.state.meta_get("last_backup"),
@@ -916,7 +1304,11 @@ class Vigia:
             last_ok=self.state.meta_get("last_backup_ok"),
             next_backup=backup_next_run(),
             card_present=backup_card_present(),
-            rotation=rotation_today(self.cfg, local.date()))
+            rotation=rotation_today(self.cfg, local.date()),
+            todos=todos,
+            todo_overdue_days=self.cfg["todos"].get("overdueDays", 14),
+            todo_max_items=self.cfg["todos"].get("maxItems", 5),
+            health_flags=health_flags)
         self.notifier.send_all(text)
         self.state.mark(key)
 
@@ -974,6 +1366,63 @@ class Vigia:
         self.notifier.send_all(text)
         self.state.mark(key)
 
+    def _thermal_max(self):
+        try:
+            points = thermal.history(168)
+        except Exception:
+            return None
+        values = []
+        for point in points:
+            for key in ("pkg", "pch"):
+                value = point.get(key)
+                if isinstance(value, (int, float)):
+                    values.append(value)
+        return max(values) if values else None
+
+    def maybe_weekly(self, now=None) -> None:
+        weekly = self.cfg["briefing"].get("weekly") or {}
+        if not weekly.get("enabled", True):
+            return
+        now = now or self.clock()
+        local = now.astimezone(ZoneInfo(self.tz))
+        weekday = WEEKDAYS.get(
+            str(weekly.get("weekday", "friday")).casefold())
+        if weekday != local.weekday():
+            return
+        hour, minute = _parse_hhmm(weekly.get("at", "18:00"))
+        if (local.hour, local.minute) < (hour, minute):
+            return
+        key = f"weekly:{local.date().isoformat()}"
+        if self.state.seen(key):
+            return
+        events = None
+        if self.client:
+            try:
+                events = self.client.upcoming(
+                    start=now, end=now + timedelta(days=7), expand=True)
+            except Exception:
+                events = None
+        if self.client and self.cfg["todos"].get("enabled", True) and \
+                (not self.todos_at
+                 or time.monotonic() - self.todos_at > 900):
+            self.poll_todos(now)
+        actions = {}
+        for offset in range(7):
+            day = (local.date() - timedelta(days=offset)).isoformat()
+            for name, value in self.state.actions(day).items():
+                actions[name] = actions.get(name, 0) + int(value)
+        text = compose_weekly(
+            events,
+            self.todos if self.cfg["todos"].get("enabled", True) else [],
+            now, self.tz, hub_snapshot(),
+            self.state.meta_get("last_backup"), actions,
+            self._thermal_max(),
+            last_ok=self.state.meta_get("last_backup_ok"),
+            next_backup=backup_next_run(),
+            card_present=backup_card_present())
+        self.notifier.send_all(text)
+        self.state.mark(key)
+
     def seed_backup(self) -> None:
         try:
             proc = subprocess.run(
@@ -1012,9 +1461,14 @@ class Vigia:
             now = self.clock()
             if time.monotonic() >= self.next_poll:
                 self.poll_calendar(now)
+            if time.monotonic() >= self.next_todos:
+                self.poll_todos(now)
             self.fire_reminders(now)
+            self.fire_todo_alerts(now)
+            self.maybe_health(now)
             self.maybe_briefing(now)
             self.maybe_rotation(now)
+            self.maybe_weekly(now)
 
     def stop(self) -> None:
         self._stop.set()

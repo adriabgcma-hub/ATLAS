@@ -7,7 +7,20 @@
     "calendars": [],
     "lateGraceMinutes": 5
   },
-  "briefing": {"enabled": true, "at": "07:30"},
+  "todos": {
+    "enabled": true,
+    "calendars": [],
+    "advanceMinutes": 10,
+    "lateGraceMinutes": 10,
+    "overdueDays": 14,
+    "maxItems": 5,
+    "respectQuiet": true
+  },
+  "briefing": {
+    "enabled": true,
+    "at": "07:30",
+    "weekly": {"enabled": true, "weekday": "friday", "at": "18:00"}
+  },
   "hub": {
     "ssh": {"enabled": true, "coalesceSeconds": 60, "failedBurst": 0},
     "sudo": {"enabled": true, "nonInteractive": "grouped"},
@@ -22,7 +35,16 @@
         "anchor": "2026-12-06"
       }
     },
-    "relay": {"enabled": true}
+    "relay": {"enabled": true},
+    "health": {
+      "enabled": true,
+      "intervalMinutes": 5,
+      "services": true,
+      "diskFreeGb": 20,
+      "ramUsedPct": 90,
+      "diskChecks": 2,
+      "ramChecks": 3
+    }
   },
   "atlas": {"turnFailures": true, "hefestoUnknown": true, "respectQuiet": true}
 }

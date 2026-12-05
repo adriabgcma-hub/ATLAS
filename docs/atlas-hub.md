@@ -464,6 +464,22 @@ del relay, recordatorios del calendario y un resumen diario. La unidad está en
   unidad conectada ahora). El aviso explica qué unidad se acaba de usar y cuál
   irá en la copia siguiente. Si el orden real cambia, ajusta `anchor` o el
   orden de `units`.
+- Recordatorios de Apple (VTODO): `todos` lee solo los calendarios que anuncian
+  VTODO (normalmente `Recordatorios`), una petición cada 10 min con expansión
+  de recurrencias del servidor. Los de hoy y los atrasados aparecen en el
+  resumen de las 07:30; los que tienen hora avisan 10 min antes (con 10 min de
+  gracia y silencio 23:00–07:00). Los recurrentes que el servidor no expande se
+  omiten y se avisa una sola vez.
+- Salud del hub: cada 5 min comprueba los servicios de `PANEL_SERVICE_PROBES`.
+  Una caída o recuperación avisa al momento, también de noche, una sola vez por
+  transición. El disco (< 20 GB durante 2 lecturas) y la RAM (> 90 % durante 3)
+  solo se reflejan en el resumen diario, con una línea `⚠️`.
+- Resumen semanal: viernes a las 18:00 (`briefing.weekly`), con agenda de 7
+  días, recordatorios, backup, salud, máximo térmico y acciones de la semana.
+- La configuración existente no necesita migración: `load_config` mezcla
+  `vigia.json` sobre los valores por defecto, así que las secciones nuevas
+  (`todos`, `briefing.weekly`, `hub.health`) entran solas. Para cambiar
+  umbrales u horas, edita `/opt/atlas/vigia.json` y reinicia el servicio.
 - Instalación: `./scripts/deploy-relay.sh` y después `./scripts/deploy-vigia.sh`
   (pide la contraseña de `adria_admin`). No escucha puertos.
 - Operación: `systemctl status atlas-vigia`, `journalctl -u atlas-vigia -f`;
@@ -567,12 +583,15 @@ curl http://atlas-hub.local:8765/v1/health   # NO vale 127.0.0.1
   (150 %). **Atlas Vigía:** instalada el 2026-12-04 (`enabled`, `active`) para
   avisos por Telegram de SSH, `sudo`, backup, relay, recordatorios y resumen
   diario; incluye estado del último backup, aviso de omisión y rotación de
-  unidades.
-- **Pendientes declarados:** verificación en vivo del primer backup (aviso a
-  las 03:50) y de la rotación (domingo 10:00); prueba real desde el iPhone
-  fuera de casa (Tailscale); revisión de `tailscaled` en cada mantenimiento
-  (aplazada por ahora) y soak térmico largo opcional. El calendario de Apple
-  quedó restaurado el 2026-12-04.
+  unidades. **Proactividad 2.0** (recordatorios VTODO, salud del hub, resumen
+  semanal y afinado) implementada en el repositorio el 2026-12-04; pendiente de
+  desplegar y verificar en vivo.
+- **Pendientes declarados:** despliegue de Proactividad 2.0 y verificación en
+  vivo de recordatorios VTODO, salud y resumen semanal; verificación en vivo del
+  primer backup (aviso a las 03:50) y de la rotación (domingo 10:00); prueba
+  real desde el iPhone fuera de casa (Tailscale); revisión de `tailscaled` en
+  cada mantenimiento (aplazada por ahora) y soak térmico largo opcional. El
+  calendario de Apple quedó restaurado el 2026-12-04.
 - **Mejoras futuras:** HTTPS con certificado de Tailscale (`tailscale cert`)
   para servicios y, con él, ventana propia de Cockpit en Hub Panel; media en
   disco externo cuando la librería crezca.

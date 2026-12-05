@@ -422,6 +422,25 @@ la captura real con TCC concedido quedó verificada el 2026-11-08.
 - [ ] Verificar el primer aviso real de backup (domingo 03:50), la rotación
       (domingo 10:00) y que los recordatorios usan la agenda de Apple.
 
+## Proactividad 2.0 — recordatorios, salud y semanal (2026-12-04)
+
+- [x] CalDAV VTODO: componentes por calendario, `todos()`, parseo y fallback
+      sin `expand`, con pruebas offline.
+- [x] Recordatorios Apple: resumen de hoy/atrasados y aviso 10 min antes, con
+      gracia, silencio y dedupe; recurrentes no expandidos omitidos con aviso
+      único.
+- [x] Salud del hub: transiciones de servicio inmediatas; disco/RAM por
+      contadores en el resumen; primera lectura sin aviso.
+- [x] Resumen semanal: viernes 18:00 con agenda, recordatorios, backup, salud,
+      térmica y acciones.
+- [x] Afinado del resumen diario: sección `Salud:`, avisos de umbral, orden
+      agenda → recordatorios → backup → salud → rotación → acciones y omisión
+      de contadores a cero.
+- [x] Ejemplo de configuración y documentación actualizados; 468 pruebas Python
+      en verde.
+- [ ] Desplegar en `atlas-hub`, reiniciar `atlas-vigia` y verificar en vivo
+      (recordatorio con hora, servicio caído simulado y resumen semanal).
+
 ## Regla de avance
 
 Cada pieza se considera terminada cuando está implementada, probada, documentada
