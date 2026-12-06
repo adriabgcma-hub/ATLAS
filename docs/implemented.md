@@ -6,6 +6,41 @@ Cada entrada debe incluir el nombre exacto del commit que contiene el cambio.
 
 ## Historial
 
+### Pantallas: elegir dónde abrir o mover una ventana
+
+- **Commits:** `009acde`, `579bbd8`, `d058c70`, `d1f78e3`
+- **Fecha:** `2026-12-06`
+- **Descripción:** Atlas puede abrir una app directamente en una pantalla
+  concreta. `hefesto_windows` `move` acepta `screen` (`main`, `secondary`,
+  `retina`): `main` es la pantalla del menú, `secondary` la mayor de las
+  adicionales y `retina` la de mayor `backingScaleFactor` (> 1.0); con `screen`
+  y sin `place` la ventana se centra conservando su tamaño y no se admite
+  `x`/`y`. La selección es pura y probada (`select_screen`) y el puente resuelve
+  el índice con `NSScreen`, añadiendo el nombre real de la pantalla al texto de
+  éxito (`… en la pantalla «Sidecar Display» …`). `hefesto_apps open` acepta
+  `screen` y `place`: abre la app y delega `move_window` en cuanto la ventana
+  existe (hasta 6 intentos de 0,4 s, también ante errores AX transitorios
+  `cannot complete`), sin afirmar una colocación que el Mac no haya confirmado.
+  El journal valida `screen` (antes lo rechazaba con `bad_argument`) y el prompt
+  ejecuta todas las acciones independientes de la petición. Para que una
+  petición como «abre Spotify en la principal y Qoder en la retina» no se corte
+  tras la primera app, `hefesto_apps`/`hefesto_windows` dejan hablar al modelo
+  (la respuesta directa de un único efecto trivial se limita a `open_url`,
+  media y teclado) y las peticiones con coordinación (`y`/`e`, comas, punto y
+  coma o saltos de línea) tampoco se cierran con la primera acción.
+  Verificación: `cargo test --workspace` en verde (las 2 pruebas reales siguen
+  ignoradas), Python 482, `cargo fmt --check`, `clippy -D warnings`,
+  `npm run lint` y `npm run build` limpios; relay
+  desplegado (`/v1/health` OK). Prueba en vivo con la app Tauri: «abre Spotify
+  en la pantalla principal y Qoder en la pantalla retina» ejecutó las dos
+  acciones y devolvió `Ventana «Spotify Premium» de «Spotify» centrada en la
+  pantalla «C27R500» en 240,120 (1440×870)` y `Ventana «Qoder» de «Qoder»
+  centrada en la pantalla «Built-in Retina Display» en -1440,30 (1561×870)`; el
+  iPad (Sidecar) no estaba conectado en ese momento, así que `retina` resolvió
+  a la pantalla Retina integrada, la única con densidad > 1.
+- **Documentación relacionada:** `docs/contracts.md`, `docs/tools.md`,
+  `docs/hefesto-plan.md`, `docs/implementation-plan.md`, `docs/relay-api.md`.
+
 ### Tarjetas por turno, vía directa de accesibilidad y abrir web
 
 - **Commits:** `a59242b`, `f47a12e`
