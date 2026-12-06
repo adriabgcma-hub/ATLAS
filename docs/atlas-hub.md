@@ -7,10 +7,10 @@ antes de tocar el servidor.** La API HTTP del relay está en
 [`relay-api.md`](./relay-api.md); la app de barra de menús en
 [`panel-app-plan.md`](./panel-app-plan.md).
 
-Estado (2026-11-26): relay, Nextcloud, Jellyfin, Cockpit, Tailscale y `ufw`
-operativos; watchdog del relay y backup semanal a microSD instalados y
-verificados; protección térmica (ventilador + límites de CPU) instalada.
-Pendientes en §12.
+Estado (2026-12-05): relay, Nextcloud, Jellyfin, Cockpit, Tailscale y `ufw`
+operativos; watchdog del relay, backup semanal a dos unidades y Atlas Vigía
+instalados. Proactividad 2.0 está desplegada; las verificaciones pendientes
+están enumeradas en §12.
 
 ## 1. Reparto de máquinas
 
@@ -136,10 +136,9 @@ LAN y desde la tailnet.
 - **App principal y Hub Panel:** prueban el relay por orden LAN
   (`atlas-hub.local`) y MagicDNS (`atlas-hub.tail971f40.ts.net`); el reinicio
   SSH del panel cae al host de Tailscale si la conexión LAN falla. Hefesto
-  (8767) hace lo mismo desde 2026-12-02: el cliente prueba ambos extremos y el
-  certificado del servidor incluye el nombre MagicDNS, así que el control del
-  Mac funciona fuera de casa con Tailscale activo (el 8767 sigue siendo mTLS y
-  `ufw` solo admite LAN y tailnet).
+  (8767) también prueba ambos extremos desde 2026-12-02; el acceso fuera de
+  casa y el SAN del certificado mTLS siguen pendientes de validación con
+  Tailscale activo (el puerto continúa limitado a LAN y tailnet).
 
 ## 4. Usuarios, claves y permisos
 
@@ -279,12 +278,13 @@ arranca `cockpit.service` al conectar, así que es normal ver el servicio
 
 1. `POST /v1/send` (app) o mensaje Telegram aprobado → `Brain.receive()`:
    mensaje + evento `thinking` + **cola FIFO** (1 worker).
-2. Worker → Groq (máx. 4 turnos, `openai/gpt-oss-120b` por defecto, claves
+2. Worker → Groq (máx. 8 turnos, `openai/gpt-oss-120b` por defecto, claves
    rotativas `GROQ_API_KEY_1..3`).
 3. Herramientas: `calendar_read` (automática) y `calendar_write`
-   (**confirmación**: tarjeta en la app y/o DM Telegram; texto `sí/adelante` o
-   `no`; timeout 300 s). Calendarios editables: `CALDAV_EDIT_CALENDARS`
-   (defecto Exámenes,Eventos,Horario,Deberes).
+   (sin confirmación; queda limitada a `CALDAV_EDIT_CALENDARS`). Calendarios
+   editables: `CALDAV_EDIT_CALENDARS` (defecto de código
+   `Exámenes,Celebraciones,Horario,Deberes`; producción puede sobrescribirlo en
+   `.env`).
 4. Éxito → `completed` + respuesta por Telegram si vino de ahí; error →
    `failed` (`timeout`, `http_*`, `max_turns`…). Cancelable con `POST
    /v1/cancel` o en masa desde el panel.
@@ -429,7 +429,8 @@ ssh -t adria_admin@atlas-hub 'sudo install -m 600 -o atlas -g atlas /tmp/atlas-e
   OK, con tamaños no vacíos. El USB no contenía una pasada del 22/11.
 - **Recordatorios de rotación:** domingos 10:00, dos series alternas cada 2
   semanas («conecta el USB y llévate la SD» / «conecta la SD y llévate el USB»)
-  en el calendario `Eventos` de Nextcloud. Se recrean con `sudo python3
+  en el calendario configurado (`ATLAS_REMINDER_CALENDAR`; Apple es el actual,
+  Nextcloud solo si se revierte la configuración). Se recrean con `sudo python3
   /opt/atlas/repo/scripts/backup-rotation-events.py` (idempotente; lee
   `CALDAV_*` del `.env`; el calendario se puede cambiar con
   `ATLAS_REMINDER_CALENDAR`). La Vigía envía además el recordatorio por
@@ -580,9 +581,10 @@ curl http://atlas-hub.local:8765/v1/health   # NO vale 127.0.0.1
 - **Implementado:** relay en systemd de sistema; Nextcloud + MariaDB y Jellyfin
   en Podman rootless con arranque al boot; Cockpit; Tailscale; `ufw`;
   watchdog del relay; backup semanal a dos unidades rotativas (SD + USB) con
-  avisos en Apple Calendar y Nextcloud; contraseñas unificadas en el hub y
-  **contraseña de aplicación** para el CalDAV del relay; 76 eventos migrados de
-  iCloud a Nextcloud; protección térmica con mbpfan y límites de CPU; vigilancia
+  avisos en el CalDAV configurado; Apple quedó restaurado el 2026-12-04;
+  contraseñas unificadas en el hub y **contraseña de aplicación** para el CalDAV
+  del relay; la migración histórica de 76 eventos a Nextcloud queda documentada
+  como antecedente; protección térmica con mbpfan y límites de CPU; vigilancia
   térmica con `atlas-thermal` (histórico, avisos Telegram, parada y apagado
   ordenado), endpoints `/v1/thermal` y `/v1/hub`, comando `/hub` y tarjeta con
   editor de curva en Hub Panel; `CPUQuota` de Jellyfin (250 %) y Nextcloud

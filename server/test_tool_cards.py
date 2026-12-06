@@ -102,6 +102,16 @@ class ToolCardSummaryTests(unittest.TestCase):
                                           {"action": "move", "app": "Safari",
                                            "place": "left"}),
             "Mover la ventana de Safari a la izquierda")
+        self.assertEqual(
+            atlas_relay.tool_card_summary("hefesto_windows",
+                                          {"action": "move", "app": "Safari",
+                                           "screen": "retina"}),
+            "Mover la ventana de Safari en la pantalla retina")
+        self.assertEqual(
+            atlas_relay.tool_card_summary("hefesto_apps",
+                                          {"action": "open", "name": "Qoder",
+                                           "screen": "secondary"}),
+            "Abrir Qoder en la pantalla secundaria")
 
     def test_abrir_web_no_filtra_la_url(self):
         summary = atlas_relay.tool_card_summary(

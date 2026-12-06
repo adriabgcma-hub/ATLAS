@@ -24,9 +24,10 @@ use std::time::Duration;
 
 use atlas_mac::apps::match_score;
 use atlas_mac::windows::{
-    resolve_target, WindowBridge, WindowFailure, WindowInfo, WindowTarget, MAX_WINDOWS,
+    resolve_target, screen_label, select_screen, PlacedWindow, ScreenInfo, WindowBridge,
+    WindowFailure, WindowInfo, WindowTarget, MAX_WINDOWS,
 };
-use atlas_mac::wire::WindowPlace;
+use atlas_mac::wire::{WindowPlace, WindowScreen};
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::boolean::CFBoolean;
@@ -40,6 +41,8 @@ use tauri::AppHandle;
 
 type AXUIElementRef = *const c_void;
 type CFTypeRef = *const c_void;
+/// Rectángulo en coordenadas AX: x, y, ancho y alto.
+type AxRect = (f64, f64, f64, f64);
 
 const AX_ERROR_SUCCESS: i32 = 0;
 /// `kAXErrorFailure`: valor nulo con código de éxito (no debería ocurrir).
@@ -478,14 +481,23 @@ fn clamp_position(x: i32, y: i32, bounds: Option<(f64, f64, f64, f64)>) -> (i32,
     )
 }
 
-/// Rectángulo AX (origen arriba-izquierda) de la pantalla visible con más
-/// solape con `rect`; si no hay solape, la de mayor área. Solo hilo principal.
-fn visible_bounds_for(rect: (f64, f64, f64, f64)) -> Option<(f64, f64, f64, f64)> {
-    let mtm = MainThreadMarker::new()?;
+/// Área visible en coordenadas AX (origen arriba-izquierda) de la pantalla
+/// pedida. Sin selector elige la de más solape con `rect` (o la mayor si no hay
+/// solape) y no devuelve nombre; con selector devuelve el nombre real de la
+/// pantalla para que la respuesta lo confirme. Solo hilo principal.
+fn visible_bounds_for(
+    rect: AxRect,
+    screen: Option<WindowScreen>,
+) -> Result<(AxRect, Option<String>), WindowFailure> {
+    let mtm =
+        MainThreadMarker::new().ok_or_else(|| WindowFailure::Detail(FORWARD_ERROR.to_owned()))?;
     let screens = NSScreen::screens(mtm).to_vec();
-    let main_height = screens.first()?.frame().size.height;
-    let mut best: Option<((f64, f64, f64, f64), f64)> = None;
-    for screen in &screens {
+    let main_height = screens
+        .first()
+        .map(|screen| screen.frame().size.height)
+        .ok_or_else(|| WindowFailure::Detail("sin pantallas".to_owned()))?;
+    let mut candidates: Vec<(ScreenInfo, AxRect)> = Vec::new();
+    for (index, screen) in screens.iter().enumerate() {
         let visible = screen.visibleFrame();
         let ax = (
             visible.origin.x,
@@ -493,12 +505,38 @@ fn visible_bounds_for(rect: (f64, f64, f64, f64)) -> Option<(f64, f64, f64, f64)
             visible.size.width,
             visible.size.height,
         );
-        let overlap = overlap_area(rect, ax);
-        if best.is_none_or(|(_, area)| overlap > area) {
-            best = Some((ax, overlap));
-        }
+        let frame = screen.frame();
+        candidates.push((
+            ScreenInfo {
+                name: screen.localizedName().to_string(),
+                main: index == 0,
+                scale: screen.backingScaleFactor(),
+                area: frame.size.width * frame.size.height,
+            },
+            ax,
+        ));
     }
-    best.map(|(ax, _)| ax)
+    let infos: Vec<ScreenInfo> = candidates.iter().map(|(info, _)| info.clone()).collect();
+    let chosen = match screen {
+        Some(selector) => select_screen(&infos, selector).ok_or_else(|| {
+            WindowFailure::Stable(format!("no hay una pantalla {}", screen_label(selector)))
+        })?,
+        None => {
+            let best = (0..candidates.len())
+                .max_by(|&a, &b| {
+                    overlap_area(rect, candidates[a].1)
+                        .total_cmp(&overlap_area(rect, candidates[b].1))
+                })
+                .filter(|&index| overlap_area(rect, candidates[index].1) > 0.0);
+            best.or_else(|| {
+                (0..candidates.len())
+                    .max_by(|&a, &b| candidates[a].0.area.total_cmp(&candidates[b].0.area))
+            })
+            .ok_or_else(|| WindowFailure::Detail("sin pantallas".to_owned()))?
+        }
+    };
+    let (info, ax) = &candidates[chosen];
+    Ok((*ax, screen.map(|_| info.name.clone())))
 }
 
 fn overlap_area(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> f64 {
@@ -534,7 +572,11 @@ fn placed_rect(
     }
 }
 
-fn place_on_main(target: &WindowTarget, place: WindowPlace) -> Result<WindowInfo, WindowFailure> {
+fn place_on(
+    target: &WindowTarget,
+    place: WindowPlace,
+    screen: Option<WindowScreen>,
+) -> Result<PlacedWindow, WindowFailure> {
     let located = locate(target)?;
     let current = &located.info;
     let rect = (
@@ -543,7 +585,7 @@ fn place_on_main(target: &WindowTarget, place: WindowPlace) -> Result<WindowInfo
         f64::from(current.width),
         f64::from(current.height),
     );
-    let visible = visible_bounds_for(rect).unwrap_or(rect);
+    let (visible, screen_name) = visible_bounds_for(rect, screen)?;
     let (x, y, width, height) = placed_rect(current, visible, place);
     let bounds = Some((
         visible.0,
@@ -558,7 +600,11 @@ fn place_on_main(target: &WindowTarget, place: WindowPlace) -> Result<WindowInfo
         to_u32(height),
     )?;
     set_point(located.element.as_CFTypeRef(), x, y)?;
-    refresh(&located.element, &located.info.app)
+    let info = refresh(&located.element, &located.info.app)?;
+    Ok(PlacedWindow {
+        info,
+        screen: screen_name,
+    })
 }
 
 /// Ventana ya resuelta, con el PID para poder activar su app.
@@ -754,9 +800,10 @@ impl WindowBridge for AxWindows {
         &self,
         target: &WindowTarget,
         place: WindowPlace,
-    ) -> Result<WindowInfo, WindowFailure> {
+        screen: Option<WindowScreen>,
+    ) -> Result<PlacedWindow, WindowFailure> {
         let target = target.clone();
-        self.on_main(move || place_on_main(&target, place))?
+        self.on_main(move || place_on(&target, place, screen))?
     }
 
     fn resize(

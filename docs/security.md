@@ -50,15 +50,17 @@ reactivación manual, también tras reiniciar. Las instancias, generaciones, lea
 invocaciones impiden reutilizar entregas antiguas. Un resultado desconocido no se
 reejecuta. El aborto local no depende de la red y no revierte efectos ya producidos.
 Desde 2026-10-28 el bucle nativo vive dentro de la app Tauri (un solo hilo, ligado a
-su vida): lee las credenciales mTLS solo del entorno del proceso, el webview nunca
-las ve y no ejecuta nada hasta que la app activa el dispositivo (sola al arrancar o a
-mano tras suspender). Sin credenciales no hay hilo ni indicador. El atajo, el
+su vida): lee las credenciales mTLS del entorno del proceso o del directorio
+privado de datos de la app, el webview nunca las ve y no ejecuta nada hasta que la
+app activa el dispositivo (sola al arrancar o a mano tras suspender). Sin
+credenciales no hay hilo ni indicador. El atajo, el
 control desde Hub Panel y la matriz de fallos están verificados.
 
 Las pruebas usan certificados efímeros y texto ficticio. No provisionar certificados,
 TCC ni secretos reales sin permiso. El journal de eco persiste texto de prueba para
 validar duplicados; no admite documentos privados ni hace llamadas a proveedores.
-Desde 2026-10-28 el listener está activo en atlas-hub (8767, solo LAN) con una PKI
+Desde 2026-10-28 el listener está activo en atlas-hub (8767, LAN y tailnet según
+la configuración de red) con una PKI
 de prueba fuera del repo; la app en dev se conecta con ella y se activa desde el
 indicador, sin enlace con Telegram. Sus credenciales y el journal contienen
 únicamente material de prueba.

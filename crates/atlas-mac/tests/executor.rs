@@ -1176,7 +1176,8 @@ impl atlas_mac::windows::WindowBridge for FakeWindows {
         &self,
         _: &atlas_mac::windows::WindowTarget,
         place: WindowPlace,
-    ) -> std::result::Result<atlas_mac::windows::WindowInfo, atlas_mac::windows::WindowFailure>
+        screen: Option<WindowScreen>,
+    ) -> std::result::Result<atlas_mac::windows::PlacedWindow, atlas_mac::windows::WindowFailure>
     {
         let mut info = two_windows().remove(0);
         match place {
@@ -1193,7 +1194,10 @@ impl atlas_mac::windows::WindowBridge for FakeWindows {
                 info.height = 1030;
             }
         }
-        Ok(info)
+        Ok(atlas_mac::windows::PlacedWindow {
+            info,
+            screen: screen.map(|_| "Display".to_owned()),
+        })
     }
     fn resize(
         &self,
@@ -1227,6 +1231,7 @@ fn windows_payload(action: WindowAction) -> WindowsPayload {
         width: None,
         height: None,
         place: None,
+        screen: None,
     }
 }
 

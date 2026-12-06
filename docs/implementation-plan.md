@@ -1,7 +1,9 @@
-# Plan de implementación — Fase 2 (alcance actual)
+# Plan histórico y estado de implementación
 
-> Archivo acotado a la Fase 2 por decisión del usuario (2026-10-12).
-> Las fases 1 y 3–6 del documento anterior se retiraron; se reintroducirán cuando se pidan.
+> Este archivo conserva el plan y el diario de las fases históricas. Para el
+> comportamiento operativo actual prevalecen `relay-api.md`, `tools.md`,
+> `contracts.md` y `atlas-hub.md`; no uses las decisiones antiguas de Fase 2
+> como descripción del runtime posterior.
 
 ## Objetivo
 
@@ -236,6 +238,12 @@ de prueba autorizados por el usuario (2026-10-28).
       ventanas flotantes (`AXDialog`/`AXFloatingWindow`) y `move_window` admite
       `place` (`left`/`right`/`center`/`maximize`) sobre el `visibleFrame` de la
       pantalla que más solapa; `x`/`y` siguen disponibles.
+      **2026-12-06 (soporte de pantallas):** `move_window` acepta `screen`
+      (`main`/`secondary`/`retina`) y `hefesto_apps open` abre y coloca la
+      ventana en la pantalla pedida, con reintentos mientras la app crea la
+      ventana. La selección es pura y probada (`select_screen`), y la respuesta
+      incluye el nombre real de la pantalla. Pendiente de prueba en vivo con el
+      bundle, despliegue del relay y registro de resultados.
 - [x] Terminal de consulta (2026-11-02/03, puerta 6, corte 1): protocolo v8 con
       **una sola** herramienta `hefesto_system` (`os`, `disk`, `uptime`, `memory`),
       sin tarjeta ni burbuja. El dispositivo solo elige entre adaptadores cerrados

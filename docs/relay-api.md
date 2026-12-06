@@ -23,7 +23,7 @@ Los eventos usan los mismos nombres y formas que `contracts.md`:
 - `conversation.message_appended` → `{requestId, sessionId, timestamp, role, content, source}`
 
 En `/v1/events` cada evento lleva además `seq` (cursor monótono) y `kind`
-(`message` | `state` | `confirmation`).
+(`message` | `state` | `tool` | `confirmation` | `confirmation_resolved`).
 
 ## Endpoints
 
@@ -31,7 +31,7 @@ En `/v1/events` cada evento lleva además `seq` (cursor monótono) y `kind`
 
 ```json
 {"ok": true, "telegram": "enabled|disabled", "llm": "groq|stub",
- "calendar": "ok|standby|disabled", "events": 5, "queue": 0, "inflight": 0,
+ "calendar": "enabled|standby|disabled", "events": 5, "queue": 0, "inflight": 0,
  "bot": {"id": 123, "username": "atlas_bot", "first_name": "Atlas"}}
 ```
 
@@ -240,7 +240,7 @@ En `/v1/events` con `kind: "confirmation"`:
 ```json
 {"seq": 8, "kind": "confirmation", "type": "permission.confirmation_required",
  "requestId": "req-…", "sessionId": "ses-…", "timestamp": "…",
- "toolId": "calendar_write", "summary": "Crear «Dentista» en Deberes",
+ "toolId": "hefesto_terminal", "summary": "Ejecutar una orden autorizada",
  "risk": "write", "expiresAt": "…"}
 ```
 
@@ -280,8 +280,8 @@ Sin credenciales → `501 calendar_not_configured`; fallo iCloud → `502 calend
 `days` 1..31 (defecto 7); fuera de rango → `400 bad_days`. `calendar` es el
 `id` de `/v1/calendar/calendars` (URL-encoded) y solo filtra; un id
 desconocido devuelve lista vacía. CalDAV es configurable con `CALDAV_URL`:
-Nextcloud mientras se completa la migración y Apple (iCloud) con
-`deploy/atlas-hub/set-icloud-env.sh`.
+Apple (iCloud) es la configuración actual; Nextcloud queda disponible si se
+revierte con `deploy/atlas-hub/set-nextcloud-env.sh`.
 
 Cada calendario se consulta con un `REPORT` `calendar-query` con
 `time-range` (una petición con los cuerpos incluidos); si el servidor no lo
@@ -289,8 +289,9 @@ soporta se cae a PROPFIND + GET por evento. Los REPORT de los calendarios se
 lanzan **en paralelo** (4 a la vez) para no sumar sus latencias. El `trashbin`
 se omite. El recorrido completo tiene un presupuesto de 20 s (los calendarios
 que no quepan se omiten) y el resultado se cachea 300 s por rango y calendario.
-La tool `calendar_read` con `period: next_week` pide exactamente de lunes a
-lunes en vez de 31 días. Las recurrencias no se expanden (evento base).
+La ruta HTTP y `calendar_read` consultan por defecto el evento base. Las lecturas
+internas de Atlas Vigía piden `expand=True` para recordatorios y resúmenes; la
+tool `calendar_read` con `period: next_week` pide exactamente de lunes a lunes.
 
 ## Hefesto: listener mTLS separado (activo en atlas-hub, solo pruebas)
 
@@ -321,8 +322,9 @@ En atlas-hub está activo con fines de prueba (2026-10-28): puerto 8767, certifi
 en `/opt/atlas/hefesto` (700), entradas en `.env` y `ufw` limitado a
 `192.168.100.0/24`. Verificado desde el Mac: estado mTLS 200, envío con certificado
 de dispositivo 403 `forbidden`, HTTP plano cortado y eco completo `succeeded`. Las
-credenciales son una PKI de prueba fuera del repo; la app todavía no puede lanzar
-Hefesto ni delegarle tareas.
+credenciales son una PKI de prueba fuera del repo. La app Tauri sí puede delegar
+tareas mediante su runtime nativo mTLS; este listener no expone un endpoint de
+envío al LLM ni al bot.
 
 ## Variables de entorno (nombres; valores solo en `.env` local)
 
@@ -334,6 +336,8 @@ Hefesto ni delegarle tareas.
   `GROQ_REASONING_EFFORT` (`low`|`medium`|`high`, defecto `low`; ahorra tokens de
   razonamiento) y `GROQ_MAX_COMPLETION_TOKENS` (defecto `600`, rango `128..4096`)
 - `RELAY_HOST` (defecto IP LAN), `RELAY_PORT` (defecto `8765`),
+  `RELAY_EXTRA_HOSTS` (IPs adicionales, como Tailscale) y
+  `RELAY_ALLOW_NETWORKS` (redes CIDR adicionales permitidas),
   `RELAY_DATA_DIR` (defecto `temp/atlas-relay`, dentro del repo),
   `RELAY_CORS_ORIGIN` (vacío = sin CORS; en dev admite lista de orígenes
   separada por comas: sólo se devuelve el Origin que pide si está en la lista)

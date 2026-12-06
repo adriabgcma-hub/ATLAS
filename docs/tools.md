@@ -81,11 +81,14 @@ descubre por function calling de Groq.
 
 - `hefesto_keyboard`: `{action: type|combo, text?, combo?}`.
 - `hefesto_media`: volumen, silencio, brillo y reproducción.
-- `hefesto_windows`: `list`, `move` (con `place` o `x`/`y`), `resize` y
-  `focus`; app y título toleran erratas.
+- `hefesto_windows`: `list`, `move` (con `place`, `screen` o `x`/`y`), `resize` y
+  `focus`; app y título toleran erratas. `screen` es `main`, `secondary` o
+  `retina` y, sin `place`, centra la ventana en esa pantalla.
 - `hefesto_capture`: `{target: screen}` con OCR local; el texto vuelve al
   modelo.
 - `hefesto_apps` y `hefesto_open_url`: abrir/cerrar apps y webs http/https.
+  `hefesto_apps open` acepta `screen` y `place` para abrir la app y colocar su
+  ventana en la pantalla pedida.
 
 ## Optimización de coste
 

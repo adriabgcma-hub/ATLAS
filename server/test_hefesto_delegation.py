@@ -733,7 +733,9 @@ class AppFlowTests(unittest.TestCase):
         apps = next(t for t in self.brain.tool_defs() if t["id"] == "hefesto_apps")
         self.assertFalse(apps["requiresConfirmation"])
         self.assertEqual(sorted(apps["schema"]["properties"]),
-                         ["action", "bundleId", "name", "query"])
+                         ["action", "bundleId", "name", "place", "query", "screen"])
+        self.assertEqual(apps["schema"]["properties"]["screen"]["enum"],
+                         ["main", "secondary", "retina"])
         self.assertEqual(apps["schema"]["required"], ["action"])
 
     def test_open_emite_burbuja_y_devuelve_texto(self):
@@ -752,6 +754,116 @@ class AppFlowTests(unittest.TestCase):
         self.assertEqual(self.journal.submits[0]["toolId"], "hefesto.apps")
         self.assertEqual(self.journal.submits[0]["arguments"],
                          {"action": "open", "name": "Spotify"})
+
+    def test_open_con_screen_abre_y_coloca_en_la_pantalla(self):
+        sid = self.brain._active()["id"]
+        self.journal.accept("inv-apps")
+        self.journal.accept("inv-move")
+        self.journal.outcomes["inv-apps"] = {"state": "succeeded",
+                                             "output": {"text": "Abierta «Qoder»"}}
+        self.journal.outcomes["inv-move"] = {
+            "state": "succeeded",
+            "output": {"text": "Ventana «Qoder» de «Qoder» centrada en la pantalla "
+                               "«Sidecar Display» en 10,20 (800×600)"}}
+        out = self.brain.execute_tool(
+            "hefesto_apps",
+            {"action": "open", "name": "Qoder", "screen": "retina"},
+            {**JOB, "session_id": sid})
+        self.assertEqual(
+            out, "Abierta «Qoder»; Ventana «Qoder» de «Qoder» centrada en la "
+                 "pantalla «Sidecar Display» en 10,20 (800×600)")
+        self.assertEqual([s["toolId"] for s in self.journal.submits],
+                         ["hefesto.apps", "hefesto.windows"])
+        self.assertEqual(self.journal.submits[0]["arguments"],
+                         {"action": "open", "name": "Qoder"})
+        self.assertEqual(self.journal.submits[1]["arguments"],
+                         {"action": "move_window", "app": "Qoder",
+                          "place": "center", "screen": "retina"})
+        notes = self._hefesto_notes()
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0]["content"], out)
+
+    def test_open_con_place_mueve_sin_screen(self):
+        sid = self.brain._active()["id"]
+        self.journal.accept("inv-apps")
+        self.journal.accept("inv-move")
+        self.journal.outcomes["inv-apps"] = {"state": "succeeded",
+                                             "output": {"text": "Abierta «Spotify»"}}
+        self.journal.outcomes["inv-move"] = {
+            "state": "succeeded",
+            "output": {"text": "Ventana «Spotify» de «Spotify» a la derecha "
+                               "en 960,0 (960×600)"}}
+        out = self.brain.execute_tool(
+            "hefesto_apps",
+            {"action": "open", "name": "Spotify", "place": "right"},
+            {**JOB, "session_id": sid})
+        self.assertEqual(out, "Abierta «Spotify»; Ventana «Spotify» de «Spotify» "
+                              "a la derecha en 960,0 (960×600)")
+        self.assertEqual(self.journal.submits[1]["arguments"],
+                         {"action": "move_window", "app": "Spotify",
+                          "place": "right"})
+
+    def test_open_reintenta_si_la_ventana_aun_no_existe(self):
+        sid = self.brain._active()["id"]
+        self.journal.accept("inv-apps")
+        self.journal.accept("inv-move-1")
+        self.journal.accept("inv-move-2")
+        self.journal.outcomes["inv-apps"] = {"state": "succeeded",
+                                             "output": {"text": "Abierta «Qoder»"}}
+        self.journal.outcomes["inv-move-1"] = {
+            "state": "succeeded",
+            "output": {"text": "no encuentro una ventana de «Qoder»"}}
+        self.journal.outcomes["inv-move-2"] = {
+            "state": "succeeded",
+            "output": {"text": "Ventana «Qoder» de «Qoder» centrada en la pantalla "
+                               "«C27R500» en 10,20 (800×600)"}}
+        with mock.patch("atlas_relay.time.sleep") as sleep:
+            out = self.brain.execute_tool(
+                "hefesto_apps",
+                {"action": "open", "name": "Qoder", "screen": "main"},
+                {**JOB, "session_id": sid})
+        sleep.assert_called_once_with(0.4)
+        self.assertIn("pantalla «C27R500»", out)
+        self.assertEqual(len(self.journal.submits), 3)
+
+    def test_open_con_screen_avisa_si_no_pudo_colocar(self):
+        sid = self.brain._active()["id"]
+        self.journal.accept("inv-apps")
+        self.journal.accept("inv-move")
+        self.journal.outcomes["inv-apps"] = {"state": "succeeded",
+                                             "output": {"text": "Abierta «Qoder»"}}
+        self.journal.outcomes["inv-move"] = {
+            "state": "succeeded",
+            "output": {"text": "no hay una pantalla retina"}}
+        with mock.patch("atlas_relay.time.sleep"):
+            out = self.brain.execute_tool(
+                "hefesto_apps",
+                {"action": "open", "name": "Qoder", "screen": "retina"},
+                {**JOB, "session_id": sid})
+        self.assertEqual(out, "Abierta «Qoder»; no se pudo colocar la ventana: "
+                              "no hay una pantalla retina")
+
+    def test_screen_y_place_solo_aplican_a_open_y_se_validan(self):
+        sid = self.brain._active()["id"]
+        cases = (
+            ({"action": "close", "name": "Spotify", "screen": "main"},
+             "screen/place solo aplican a open"),
+            ({"action": "list", "place": "left"},
+             "screen/place solo aplican a open"),
+            ({"action": "open", "name": "Qoder", "screen": "third"},
+             "screen inválido (main, secondary o retina)"),
+            ({"action": "open", "name": "Qoder", "screen": True},
+             "screen inválido (main, secondary o retina)"),
+            ({"action": "open", "name": "Qoder", "place": "top"},
+             "place inválido (left, right, center o maximize)"),
+        )
+        with mock.patch.object(self.brain, "_hefesto_submit") as submit:
+            for args, expected in cases:
+                self.assertEqual(
+                    self.brain.execute_tool("hefesto_apps", args,
+                                            {**JOB, "session_id": sid}),
+                    expected)
+        submit.assert_not_called()
 
     def test_close_exitoso_emite_burbuja(self):
         sid = self.brain._active()["id"]
@@ -1197,6 +1309,8 @@ class WindowsFlowTests(unittest.TestCase):
                              (100, 10000))
         self.assertEqual(properties["place"]["enum"],
                          ["left", "right", "center", "maximize"])
+        self.assertEqual(properties["screen"]["enum"],
+                         ["main", "secondary", "retina"])
 
     def test_list_no_abre_tarjeta_y_formatea_las_ventanas(self):
         self.journal.accept("inv-win")
@@ -1272,6 +1386,57 @@ class WindowsFlowTests(unittest.TestCase):
         self.assertEqual(self.journal.submits[0]["arguments"],
                          {"action": "move_window", "app": "Atlas", "place": "left"})
         note.assert_not_called()
+
+    def test_move_con_screen_centra_en_la_pantalla(self):
+        self.journal.accept("inv-win")
+        self.journal.outcomes["inv-win"] = {
+            "state": "succeeded",
+            "output": {"text": "Ventana «Qoder» de «Qoder» centrada en la pantalla "
+                               "«Sidecar Display» en 10,20 (800×600)"}}
+        with mock.patch.object(self.brain, "ask_confirmation") as ask, \
+                mock.patch.object(self.brain, "_hefesto_note") as note:
+            result = self.brain.execute_tool(
+                "hefesto_windows", {"action": "move", "app": "Qoder",
+                                    "screen": "retina"}, JOB)
+        self.assertEqual(result, "Ventana «Qoder» de «Qoder» centrada en la "
+                                 "pantalla «Sidecar Display» en 10,20 (800×600)")
+        ask.assert_not_called()
+        self.assertEqual(self.journal.submits[0]["arguments"],
+                         {"action": "move_window", "app": "Qoder",
+                          "screen": "retina", "place": "center"})
+        note.assert_not_called()
+
+    def test_move_con_screen_y_place_conserva_los_dos(self):
+        self.journal.accept("inv-win")
+        self.journal.outcomes["inv-win"] = {"state": "succeeded",
+                                            "output": {"text": "ok"}}
+        self.brain.execute_tool(
+            "hefesto_windows", {"action": "move", "app": "Qoder",
+                                "screen": "main", "place": "maximize"}, JOB)
+        self.assertEqual(self.journal.submits[0]["arguments"],
+                         {"action": "move_window", "app": "Qoder",
+                          "screen": "main", "place": "maximize"})
+
+    def test_screen_invalido_o_mezclado_no_delega(self):
+        cases = (
+            ({"action": "move", "app": "Qoder", "screen": "third"},
+             "screen inválido (main, secondary o retina)"),
+            ({"action": "move", "app": "Qoder", "screen": True},
+             "screen inválido (main, secondary o retina)"),
+            ({"action": "move", "app": "Qoder", "screen": "main", "x": 10, "y": 20},
+             "screen no se combina con x/y"),
+            ({"action": "list", "screen": "main"},
+             "screen solo aplica a move"),
+            ({"action": "resize", "app": "Qoder", "width": 800, "height": 600,
+              "screen": "main"},
+             "screen solo aplica a move"),
+            ({"action": "focus", "app": "Qoder", "screen": "main"},
+             "screen solo aplica a move"),
+        )
+        for args, expected in cases:
+            self.assertEqual(self.brain.execute_tool("hefesto_windows", args, JOB),
+                             expected)
+        self.assertEqual(self.journal.submits, [])
 
     def test_resize_no_pide_tarjeta_y_traduce_los_argumentos(self):
         self.journal.accept("inv-win")

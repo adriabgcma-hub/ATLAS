@@ -387,6 +387,7 @@ fn ventanas_v7_aterrizan_en_su_variante_sin_robar_apps() {
             width: None,
             height: None,
             place: None,
+            screen: None,
         })
     );
     let apps: ToolArguments = serde_json::from_str(r#"{"action":"list"}"#).unwrap();
@@ -409,12 +410,45 @@ fn ventanas_aceptan_place_solo_en_move() {
             width: None,
             height: None,
             place: Some(WindowPlace::Left),
+            screen: None,
         })
     );
     let invalid = serde_json::from_str::<ToolArguments>(
         r#"{"action":"move_window","app":"Atlas","place":"top"}"#,
     );
     assert!(invalid.is_err());
+}
+
+#[test]
+fn ventanas_aceptan_screen_cerrado() {
+    let placed: ToolArguments = serde_json::from_str(
+        r#"{"action":"move_window","app":"Atlas","place":"center","screen":"retina"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        placed,
+        ToolArguments::Windows(WindowsPayload {
+            action: WindowAction::MoveWindow,
+            app: Some("Atlas".to_owned()),
+            title: None,
+            index: None,
+            x: None,
+            y: None,
+            width: None,
+            height: None,
+            place: Some(WindowPlace::Center),
+            screen: Some(WindowScreen::Retina),
+        })
+    );
+    for invalid in [
+        r#"{"action":"move_window","app":"Atlas","screen":"tercera"}"#,
+        r#"{"action":"move_window","app":"Atlas","screen":""}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<ToolArguments>(invalid).is_err(),
+            "{invalid}"
+        );
+    }
 }
 
 #[test]

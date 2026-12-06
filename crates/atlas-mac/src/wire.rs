@@ -401,6 +401,16 @@ pub enum WindowPlace {
     Maximize,
 }
 
+/// Pantalla destino de una ventana. `main` es la del menú; `secondary` la
+/// única pantalla adicional; `retina` la de mayor densidad de puntos.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowScreen {
+    Main,
+    Secondary,
+    Retina,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WindowsPayload {
@@ -422,6 +432,9 @@ pub struct WindowsPayload {
     /// Solo para `move_window`; sustituye a `x`/`y` cuando está presente.
     #[serde(default)]
     pub place: Option<WindowPlace>,
+    /// Solo para `move_window`; elige la pantalla. Sin `place` centra.
+    #[serde(default)]
+    pub screen: Option<WindowScreen>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -427,6 +427,15 @@ pregunta antes de abrir.
    `AXRaise`, desminimizar y foco, y **verifica** que la app sea de verdad la de
    primer plano antes de informar éxito. Los títulos de ventana son datos del
    usuario: no se registran en el log del relay.
+   **Pantallas (2026-12-06, aditivo sobre v9):** `hefesto.windows`
+   `move_window` acepta `screen` (`main`/`secondary`/`retina`) para elegir la
+   `NSScreen` destino, sola (centra conservando el tamaño) o con `place`; no se
+   combina con `x`/`y`. La elección es pura y probada en
+   `crates/atlas-mac/src/windows.rs` (`select_screen`), y el puente añade el
+   nombre real de la pantalla a la respuesta. `hefesto_apps open` acepta
+   `screen`/`place`: el relay abre la app y delega `move_window` en cuanto la
+   ventana existe (hasta 6 intentos de 0,4 s); si no aparece, lo dice. La
+   captura sigue siendo `target: screen` y no se ve afectada.
    **Corte 4 — capturas (`hefesto_capture`, 2026-11-03, protocolo v9):**
    `hefesto.capture` con `target: screen` captura con `/usr/sbin/screencapture`,
    guarda el PNG en `~/Documents/Atlas/capturas/` y reconoce el texto en local
@@ -467,9 +476,10 @@ auxiliares; el webview nunca ve los ficheros. El journal se busca en orden: LAN
 (`https://atlas-hub.local:8767`) y, si el fallo es de red, MagicDNS
 (`https://atlas-hub.tail971f40.ts.net:8767`); `ATLAS_HEFESTO_URLS` (lista
 separada por comas) o `ATLAS_HEFESTO_URL`/fichero `url` (un solo extremo)
-mandan sobre esa lista. El certificado del servidor incluye ambos nombres, así
-que el mismo cliente sirve dentro y fuera de casa; un rechazo del servidor
-nunca se reintenta por la otra vía.
+mandan sobre esa lista. El cliente necesita que el certificado cubra cada
+nombre usado; la validación del acceso fuera de casa y del SAN MagicDNS queda
+pendiente con Tailscale activo. Un rechazo del servidor nunca se reintenta por
+la otra vía.
 
 `docs/implemented.md` mantiene implementaciones publicadas y sus commits exactos:
 no añadir un commit ficticio para cambios todavía locales. Registrar aquí pruebas y

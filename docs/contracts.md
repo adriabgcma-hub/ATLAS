@@ -1,6 +1,9 @@
 # Contratos del sistema
 
-Estos contratos describen las fronteras públicas de Atlas. Son una especificación inicial; cuando se implementen deben convertirse en tipos estrictos compartidos o equivalentes validados en Rust y TypeScript.
+Estos contratos describen las fronteras públicas de Atlas y se reflejan en los
+tipos y validadores de Rust, TypeScript y Python. Las secciones que documenten
+decisiones históricas lo indican expresamente; para el comportamiento operativo
+actual prevalecen el código y sus pruebas.
 
 ## Identificadores
 
@@ -222,8 +225,8 @@ Los detalles internos, rutas privadas, tokens y respuestas completas de proveedo
 
 Contrato independiente del chat, especificado en [Hefesto §5](./hefesto-plan.md#5-protocolo-v9-eco-lectura-escritura-apps-teclado-multimedia-ventanas-sistema-terminal-y-capturas).
 Usa `protocolVersion: 9`, IDs opacos, campos estrictos, cuerpo máximo 128 KiB y
-`output` tipado por herramienta. Trece `toolId` sobre el mismo protocolo (doce
-visibles y la interna `hefesto.file_info`):
+`output` tipado por herramienta. Catorce `toolId` sobre el mismo protocolo
+(trece visibles y la interna `hefesto.file_info`):
 `hefesto.echo` (`{text}`, ≤256 B), `hefesto.list_dir` y `hefesto.read_file`
 (`{path}` absoluto, raíces autorizadas Documents/Desktop/Downloads/Pictures/
 Music/Movies), `hefesto.write_file` (`{path, content, expectedHash|null}`),
@@ -480,10 +483,16 @@ Visibilidad: `hefesto_apps` se expone con `requiresConfirmation: False` (no hay
 tarjeta: es trivial por adaptador). Un `open`/`close` de éxito emite además la
 burbuja `agent: hefesto` con el resumen, como las escrituras; `list` es lectura y
 devuelve su resultado síncrono al modelo **sin burbuja** (lo redacta Atlas en su
-turno). El journal trata `hefesto.apps` como efecto: no persiste contenido (solo
-`toolId`, estado e identificadores) y un reinicio con la acción en vuelo la deja
-`unknown`, sin reejecutarla. Quedan fuera de este contrato el cierre forzado y la
-gestión de ventanas.
+turno). `open` acepta `screen` (`main`, `secondary`, `retina`) y `place`
+(`left`, `right`, `center`, `maximize`); el relay abre la app y, cuando su
+ventana aparece (hasta 6 intentos separados 0,4 s), delega `hefesto.windows`
+`move_window` para colocarla (centrada por defecto) y devuelve un texto que une
+la apertura y la colocación; si la ventana no llega o la pantalla no existe,
+lo dice en vez de afirmar que quedó colocada. `screen`/`place` solo valen para
+`open` y se validan antes de delegar. El journal trata `hefesto.apps` como
+efecto: no persiste contenido (solo `toolId`, estado e identificadores) y un
+reinicio con la acción en vuelo la deja `unknown`, sin reejecutarla. Quedan
+fuera de este contrato el cierre forzado y la gestión de ventanas.
 
 ### Teclado
 
@@ -582,9 +591,19 @@ unión de todas las pantallas conservando 200 pt de ancho y 40 pt de barra de
 título visibles; `resize_window` fija `AXSize` entre 100 y 10000; `focus_window`
 combina `AXFrontmost` en el elemento de aplicación, activación de AppKit,
 `AXRaise`, desminimizar y foco de ventana, y **comprueba** que la app sea la de
-primer plano (`frontmostApplication`, ~600 ms) antes de informar éxito. Los
-rechazos son texto estable: `falta app`, `index fuera de rango (1–99)`,
+primer plano (`frontmostApplication`, ~600 ms) antes de informar éxito.
+
+`move_window` acepta además `screen` (`main`, `secondary` o `retina`), solo o
+junto a `place`: `main` es la pantalla del menú, `secondary` la mayor de las
+adicionales y `retina` la de mayor `backingScaleFactor` (> 1.0). Con `screen` y
+sin `place` la ventana se centra en la pantalla elegida conservando su tamaño;
+con `screen` no se admiten `x`/`y`. El dispositivo resuelve el índice con
+`NSScreen` y el texto de éxito añade el nombre real de la pantalla, por ejemplo
+`Ventana «T» de «App» centrada en la pantalla «Sidecar Display» en X,Y (W×H)`.
+Los rechazos son texto estable: `falta app`, `index fuera de rango (1–99)`,
 `x/y fuera de rango (-20000–20000)`, `width/height fuera de rango (100–10000)`,
+`screen solo aplica a mover la ventana`, `screen no se combina con x/y`,
+`no hay una pantalla principal|secundaria|retina`,
 `«App» coincide con varias apps; indique el nombre exacto`,
 `no encuentro una ventana de «App»`, la ambigüedad de ventanas y
 `no se pudo {mover|redimensionar|traer} la ventana: …` (por ejemplo

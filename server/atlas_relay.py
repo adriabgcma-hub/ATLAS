@@ -91,10 +91,21 @@ SYSTEM_FIXED = (
     "Agenda: usa SIEMPRE calendar_read para agenda, eventos o calendario; "
     "hefesto_system es solo para datos técnicos del Mac, nunca para agenda, "
     "apps ni webs. Para abrir algo, decide si es app (hefesto_apps action=open) "
-    "o web (hefesto_open_url http/https); si no está claro, pregunta. "
+    "o web (hefesto_open_url http/https); si no está claro, pregunta. Si solo "
+    "una parte de la petición es ambigua, ejecuta ya las partes claras y "
+    "pregunta únicamente por la ambigua. "
+    "Pantallas: si piden una pantalla concreta al abrir una app, añade "
+    "hefesto_apps.screen (main = la principal, secondary = la segunda, retina = "
+    "la de mayor densidad) y, si también indican posición, place; para mover o "
+    "colocar una ventana ya abierta usa hefesto_windows action=move con screen. "
+    "No afirmes que algo quedó en una pantalla si la herramienta no lo confirma. "
     "Ventanas: hefesto_windows con app tal cual la escriba el usuario (el Mac "
     "tolera erratas); para izquierda/derecha/centrar/maximizar usa place, y x/y "
-    "solo con coordenadas. Accesibilidad y control del Mac siempre por su "
+    "solo con coordenadas. "
+    "Atiende la última petición del usuario: si acabas de preguntar una "
+    "aclaración y responde con el dato, ejecuta la petición completa que quedó "
+    "pendiente (no solo una parte ni una acción anterior). "
+    "Accesibilidad y control del Mac siempre por su "
     "herramienta directa, nunca simulados con teclas; hefesto_keyboard solo si "
     "se pide teclear o pulsar un atajo. "
     "Para varios datos independientes, pide todas las actions en una llamada "
@@ -299,7 +310,10 @@ HEFESTO_APPS_TOOL = {
     "id": "hefesto_apps",
     "risk": "external",
     "requiresConfirmation": False,
-    "description": "Abre, cierra suavemente o lista apps del Mac (name o bundleId).",
+    "description": (
+        "Abre, cierra suavemente o lista apps del Mac (name o bundleId). "
+        "Al abrir, screen coloca la ventana en main, secondary o retina."
+    ),
     "schema": {
         "type": "object",
         "properties": {
@@ -307,6 +321,8 @@ HEFESTO_APPS_TOOL = {
             "name": {"type": "string"},
             "bundleId": {"type": "string"},
             "query": {"type": "string"},
+            "screen": {"type": "string", "enum": ["main", "secondary", "retina"]},
+            "place": {"type": "string", "enum": ["left", "right", "center", "maximize"]},
         },
         "required": ["action"],
     },
@@ -350,6 +366,8 @@ HEFESTO_MEDIA_TOOL = {
 # Colocaciones relativas: el dispositivo calcula la geometría de la pantalla
 # visible, así el modelo no tiene que inventar coordenadas.
 _WINDOW_PLACES = ("left", "right", "center", "maximize")
+# Pantallas cerradas: el Mac resuelve el índice real con NSScreen.
+_WINDOW_SCREENS = ("main", "secondary", "retina")
 
 HEFESTO_WINDOWS_TOOL = {
     "id": "hefesto_windows",
@@ -364,6 +382,7 @@ HEFESTO_WINDOWS_TOOL = {
             "title": {"type": "string"},
             "index": {"type": "integer", "minimum": 1, "maximum": 99},
             "place": {"type": "string", "enum": list(_WINDOW_PLACES)},
+            "screen": {"type": "string", "enum": list(_WINDOW_SCREENS)},
             "x": {"type": "integer", "minimum": -20000, "maximum": 20000},
             "y": {"type": "integer", "minimum": -20000, "maximum": 20000},
             "width": {"type": "integer", "minimum": 100, "maximum": 10000},
@@ -734,9 +753,16 @@ def tool_card_summary(name: str, args: dict) -> str:
         return "Leer archivo"
     if name == "hefesto_apps":
         action = str(args.get("action", ""))
-        app = str(args.get("app", "")).strip()
+        app = str(args.get("name") or args.get("bundleId")
+                  or args.get("app") or "").strip()
+        screen = str(args.get("screen") or "")
+        suffix = ""
+        if screen:
+            suffix = " en la pantalla " + {"main": "principal",
+                                           "secondary": "secundaria",
+                                           "retina": "retina"}.get(screen, screen)
         if action == "open":
-            return f"Abrir {app}".strip()
+            return f"Abrir {app}{suffix}".strip()
         if action == "close":
             return f"Cerrar {app}".strip()
         return "Listar apps"
@@ -762,13 +788,19 @@ def tool_card_summary(name: str, args: dict) -> str:
     if name == "hefesto_windows":
         action = str(args.get("action", ""))
         app = str(args.get("app", "")).strip() or "la app"
+        screen = str(args.get("screen") or "")
+        screen_text = ""
+        if screen:
+            screen_text = " en la pantalla " + {
+                "main": "principal", "secondary": "secundaria",
+                "retina": "retina"}.get(screen, screen)
         if action == "move" and args.get("place"):
             where = {"left": "a la izquierda", "right": "a la derecha",
                      "center": "al centro", "maximize": "maximizada"}.get(
                          str(args.get("place")), str(args.get("place")))
-            return f"Mover la ventana de {app} {where}"
+            return f"Mover la ventana de {app} {where}{screen_text}"
         labels = {
-            "move": f"Mover la ventana de {app}",
+            "move": f"Mover la ventana de {app}{screen_text}",
             "resize": f"Redimensionar la ventana de {app}",
             "focus": f"Traer al frente la ventana de {app}",
             "list": f"Listar ventanas de {app}",
@@ -1830,6 +1862,16 @@ class Brain:
         action = args.get("action")
         if action not in ("open", "close", "list"):
             return "action inválida (open, close o list)"
+        screen = args.get("screen")
+        place = args.get("place")
+        if (screen is not None or place is not None) and action != "open":
+            return "screen/place solo aplican a open"
+        if screen is not None and (
+                not isinstance(screen, str) or screen not in _WINDOW_SCREENS):
+            return "screen inválido (main, secondary o retina)"
+        if place is not None and (
+                not isinstance(place, str) or place not in _WINDOW_PLACES):
+            return "place inválido (left, right, center o maximize)"
         name = args.get("name")
         bundle = args.get("bundleId")
         if action in ("open", "close") and not (
@@ -1848,10 +1890,41 @@ class Brain:
         if "apps" in output:
             return self._format_apps_list(output.get("apps") or [])
         text = str(output.get("text") or "")
+        if (action == "open" and (screen is not None or place is not None)
+                and text.startswith("Abierta «")):
+            app = (name.strip() if isinstance(name, str) and name.strip()
+                   else bundle if isinstance(bundle, str) else "")
+            moved = self._move_app_window(job, app, screen, place)
+            if moved.startswith("Ventana «"):
+                text = f"{text}; {moved}"
+            else:
+                text = f"{text}; no se pudo colocar la ventana: {moved}"
         if action in ("open", "close") and (text.startswith("Abierta «")
                                             or text.startswith("Cerrada «")):
             self._hefesto_note(job["session_id"], text)
         return text
+
+    def _move_app_window(self, job: dict, app: str, screen: str | None,
+                         place: str | None) -> str:
+        """Coloca la ventana de una app recién abierta; reintenta si aún no existe."""
+        arguments = {"action": "move_window", "app": app, "place": place or "center"}
+        if screen is not None:
+            arguments["screen"] = screen
+        last = "no encuentro una ventana"
+        for attempt in range(6):
+            invocation_id, error = self._hefesto_submit("hefesto.windows", job, arguments)
+            if error is not None:
+                return error
+            output = self._hefesto_wait(invocation_id, job, 20.0)
+            if isinstance(output, str):
+                return output
+            text = str(output.get("text") or "")
+            if not text.startswith("no encuentro una ventana de"):
+                return text
+            last = text
+            if attempt < 5:
+                time.sleep(0.4)
+        return last
 
     def _open_url(self, job: dict, args: dict) -> str:
         """Abre una URL http/https en el navegador por defecto; sin tarjeta previa."""
@@ -1964,6 +2037,9 @@ class Brain:
         if isinstance(app, str):
             app = app.strip()
         arguments = {"action": _WINDOWS_WIRE[action]}
+        screen = args.get("screen")
+        if screen is not None and action != "move":
+            return "screen solo aplica a move"
         if action == "list":
             # Filtro opcional; el resto de campos no aplica a list y se ignora.
             if app is not None:
@@ -2001,11 +2077,20 @@ class Brain:
                 return "index fuera de rango (1–99)"
             arguments["index"] = index
         if action == "move":
+            if screen is not None:
+                if not isinstance(screen, str) or screen not in _WINDOW_SCREENS:
+                    return "screen inválido (main, secondary o retina)"
+                if "x" in args or "y" in args:
+                    return "screen no se combina con x/y"
+                arguments["screen"] = screen
             place = args.get("place")
             if place is not None:
                 if not isinstance(place, str) or place not in _WINDOW_PLACES:
                     return "place inválido (left, right, center o maximize)"
                 arguments["place"] = place
+            elif screen is not None:
+                # Sin posición explícita se centra en la pantalla elegida.
+                arguments["place"] = "center"
             else:
                 for key in ("x", "y"):
                     value = args.get(key)

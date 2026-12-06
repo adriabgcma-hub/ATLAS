@@ -10,7 +10,9 @@ La interfaz actual es deliberadamente visual: escena WebGL, orbe central y órbi
 
 1. **Local primero**: la ventana, el estado visual, la configuración y los permisos viven en el dispositivo.
 2. **Capacidades explícitas**: la IA no puede ejecutar una herramienta que no esté registrada y autorizada.
-3. **Efectos confirmables**: leer datos y modificar datos son operaciones distintas; las acciones sensibles requieren confirmación.
+3. **Política explícita de efectos**: cada herramienta declara su riesgo y si
+   requiere confirmación; terminal y operaciones de archivo la exigen, mientras
+   que las demás siguen sus límites específicos y dejan resultado cuando procede.
 4. **Proveedores intercambiables**: el motor no depende de un único proveedor de modelos.
 5. **UI desacoplada**: React renderiza la experiencia; Rust coordina persistencia, permisos, procesos y acceso nativo.
 6. **Trazabilidad**: cada petición, llamada a herramienta y resultado debe tener un identificador correlacionable.
@@ -43,21 +45,25 @@ La interfaz actual es deliberadamente visual: escena WebGL, orbe central y órbi
 
 El frontend contiene la escena y las vistas de interacción. Debe consumir eventos tipados y no conocer claves API, tokens ni detalles de proveedores. La escena puede reflejar estados como `idle`, `thinking`, `executing` y `error`, pero no decide qué herramienta ejecutar.
 
-### Núcleo Rust
+### Núcleo Rust / Tauri
 
-El núcleo será la autoridad para:
+El núcleo coordina la app y las capacidades nativas del Mac:
 
-- ciclo de vida de una sesión;
+- ciclo de vida de la app y conexión al relay;
 - validación de comandos IPC;
-- permisos y confirmaciones;
-- selección de proveedor;
-- persistencia local;
+- ejecución de la política local de Hefesto;
+- persistencia y configuración local;
 - registro de auditoría sin secretos;
 - cancelación y límites de tiempo.
 
+El relay Python es el dueño de las sesiones remotas, la cola FIFO, el proveedor
+de IA, el catálogo de herramientas y el estado de confirmaciones del chat.
+
 ### Runtime de IA
 
-El runtime recibe un contexto acotado y devuelve texto, eventos de razonamiento operativo o solicitudes de herramienta. No debe ejecutar efectos directamente: siempre pasa por el registro de herramientas y el motor de permisos.
+El runtime del relay recibe un contexto acotado y devuelve texto o solicitudes
+de herramienta. No ejecuta efectos del Mac directamente: las delega a Hefesto y
+el dispositivo vuelve a aplicar su política local.
 
 ### Herramientas
 
@@ -136,12 +142,12 @@ Detalle de fases y operación en `panel-app-plan.md` y `atlas-hub.md` §8.
   Telegram con respuesta directa), IPC de eventos, tools de calendario, Hefesto
   real (archivos, apps, teclado, multimedia, ventanas, sistema, terminal,
   captura y abrir URL), plan de cadenas difíciles, Hub Panel (barra de menús,
-  semáforo, reinicio por SSH, notificaciones, autoarranque) y watchdog del relay
-  en `atlas-hub`. El coste de Groq se contiene con catálogo compacto, caché de
-  prefijo, batching de consultas y `reasoning_effort=low`.
-- **Planificado**: memoria y nuevas herramientas. `calendar_read`/
-  `calendar_write` y el catálogo de Hefesto están implementados
-  (`docs/tools.md`).
+  semáforo, reinicio por SSH, notificaciones, autoarranque), Atlas Vigía y
+  watchdog del relay en `atlas-hub`. El coste de Groq se contiene con catálogo
+  compacto, caché de prefijo, batching de consultas y `reasoning_effort=low`.
+- **Pendiente**: memoria persistente y nuevas herramientas. `calendar_read`/
+  `calendar_write`, el catálogo de Hefesto y la proactividad 2.0 ya están
+  implementados (`docs/tools.md`, `docs/atlas-hub.md`).
 - **Streaming**: revelado progresivo implementado en el frontend (cadencia
   18 ms), no en el servidor.
 - **No activar por defecto**: micrófono, escucha permanente, wake word, TTS y agentes autónomos.
