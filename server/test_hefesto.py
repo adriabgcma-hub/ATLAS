@@ -1167,6 +1167,45 @@ class WindowsJournalTests(JournalFixture, unittest.TestCase):
         self.error("bad_argument", "submit", peer=CONTROLLER,
                    **self.windows({"action": "move_window", "app": "TextEdit"}))
 
+    def test_windows_move_acepta_screen_sin_xy(self):
+        self.ready()
+        cases = (
+            ({"action": "move_window", "app": "TextEdit", "screen": "retina"},
+             "Ventana «Notas» de «TextEdit» centrada en la pantalla "
+             "«Sidecar Display» en 100,200 (800×600)"),
+            ({"action": "move_window", "app": "TextEdit", "screen": "main",
+              "place": "maximize"},
+             "Ventana «Notas» de «TextEdit» maximizada en la pantalla "
+             "«C27R500» en 0,25 (1920×1030)"),
+        )
+        for index, (arguments, summary) in enumerate(cases):
+            with self.subTest(arguments=arguments):
+                ack = self.ok("submit", peer=CONTROLLER,
+                              **self.windows(arguments,
+                                             submissionId=f"submission-win-screen-{index}",
+                                             taskId=f"task-win-screen-{index}"))
+                invocation = self.next()
+                self.assertEqual(invocation["arguments"], arguments)
+                done = self.ok("result", **self.result_fields(
+                    invocation, output={"text": summary}))
+                self.assertEqual(done["state"], "succeeded")
+        for arguments in (
+            {"action": "move_window", "app": "TextEdit", "screen": "third"},
+            {"action": "move_window", "app": "TextEdit", "screen": ""},
+            {"action": "move_window", "app": "TextEdit", "screen": True},
+            {"action": "move_window", "app": "TextEdit", "screen": 1},
+            {"action": "move_window", "app": "TextEdit", "screen": None},
+            {"action": "move_window", "app": "TextEdit", "screen": []},
+            {"action": "move_window", "app": "TextEdit", "screen": "main",
+             "x": 0, "y": 0},
+            {"action": "move_window", "app": "TextEdit", "screen": "retina",
+             "x": 0},
+            {"action": "list_windows", "screen": "main"},
+        ):
+            with self.subTest(arguments=arguments):
+                self.error("bad_argument", "submit", peer=CONTROLLER,
+                           **self.windows(arguments))
+
     def test_windows_resize_y_focus_aceptan_sus_claves_cerradas(self):
         self.ready()
         resize = {"action": "resize_window", "app": "TextEdit", "title": "Notas",
