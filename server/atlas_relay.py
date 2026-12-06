@@ -145,9 +145,11 @@ PLAN_MAX_STEPS = 8
 HARD_TOOLS = ("hefesto_list_dir", "hefesto_read_file", "hefesto_write_file",
               "hefesto_rename", "hefesto_terminal")
 # Efectos visibles y reversibles: su texto ya sirve como respuesta final.
-DIRECT_REPLY_TOOLS = frozenset(("hefesto_open_url", "hefesto_apps",
-                                "hefesto_media", "hefesto_windows",
+DIRECT_REPLY_TOOLS = frozenset(("hefesto_open_url", "hefesto_media",
                                 "hefesto_keyboard"))
+# Varias acciones en la misma petición: no cierres el turno con la primera.
+_MULTI_ACTION = re.compile(r"\s(?:y|e|también|además|junto)\s|[;,\n]",
+                           re.IGNORECASE)
 # Topes de resultado enviado al modelo (el volcado completo vive en el Mac).
 RESULT_LIMITS = {"hefesto_capture": 4000, "hefesto_system": 4000,
                  "hefesto_terminal": 4000, "calendar_read": 4000}
@@ -595,20 +597,17 @@ def compose_messages(history: list[dict], context: str) -> list[dict]:
     return messages
 
 
-def direct_reply(calls: list | None, result: str, status: str) -> str | None:
+def direct_reply(calls: list | None, result: str, status: str,
+                 request_text: str = "") -> str | None:
     """Respuesta final directa para un único efecto trivial ya ejecutado."""
     if status != "succeeded" or not calls or len(calls) != 1:
+        return None
+    if request_text and _MULTI_ACTION.search(request_text):
+        # La petición encadena acciones: deja que el modelo siga con el resto.
         return None
     function = calls[0].get("function", {}) if isinstance(calls[0], dict) else {}
     name = function.get("name")
     if name not in DIRECT_REPLY_TOOLS:
-        return None
-    try:
-        args = json.loads(function.get("arguments") or "{}")
-    except (ValueError, TypeError):
-        args = {}
-    if (name in ("hefesto_apps", "hefesto_windows") and isinstance(args, dict)
-            and args.get("action") == "list"):
         return None
     text = str(result or "").strip()
     return text or None
@@ -2843,6 +2842,8 @@ class Brain:
         # Prefijo estático (sistema + tools + historial) y contexto volátil al
         # final: así Groq puede cachear el prefijo entre peticiones.
         messages = compose_messages(history, self._context_block(channel))
+        last_user = next((m["content"] for m in reversed(history)
+                          if m["role"] == "user"), "")
         usage_total = {"prompt": 0, "completion": 0, "total": 0, "calls": 0}
         for turn in range(MAX_TURNS):
             dlog(self, "PROCESS", f"turn {turn+1}/{MAX_TURNS} request={request_id}")
@@ -2874,7 +2875,8 @@ class Brain:
                                  "content": result})
             # Un único efecto trivial ya trae su respuesta: no gastes otro turno.
             if len(calls) == 1:
-                reply = direct_reply(calls, result, tool_result_status(result))
+                reply = direct_reply(calls, result, tool_result_status(result),
+                                     last_user)
                 if reply is not None:
                     dlog(self, "PROCESS",
                          f"direct reply len={len(reply)} request={request_id}")

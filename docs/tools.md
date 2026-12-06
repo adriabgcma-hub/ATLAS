@@ -95,5 +95,8 @@ descubre por function calling de Groq.
 El catálogo se envía a Groq en cada turno. Se mantiene compacto (≈6,5 KB de
 payload) y el contexto variable va al final para no romper la caché de prefijo.
 `hefesto_system.actions` agrupa consultas, `parallel_tool_calls` permite varias
-tools por turno y un único efecto trivial (`open_url`, apps, media, ventanas,
-teclado) usa su texto como respuesta sin gastar otro turno.
+tools por turno y un único efecto trivial (`open_url`, media o teclado) usa su
+texto como respuesta sin gastar otro turno. Abrir o mover apps y ventanas deja
+hablar al modelo para que complete el resto de la petición y redacte el
+resultado, y una petición con varias acciones (`y`, `e`, comas, punto y coma o
+saltos de línea) nunca se cierra con la primera.

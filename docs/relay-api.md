@@ -392,7 +392,9 @@ conectado al relay, pero el LLM no lo ve hasta que haya herramientas.
   la cadena (`gpt-oss-20b`, `qwen3.8-27b`, ambos con tool calling). El relay
   reduce el coste con catálogo compacto (~6,5 KB), contexto volátil al final
   (caché), batching de `hefesto_system`, `parallel_tool_calls`,
-  `reasoning_effort=low` y respuesta directa de un único efecto trivial.
+  `reasoning_effort=low` y respuesta directa de un único efecto trivial
+  (`open_url`, media o teclado). Abrir o mover apps y ventanas no cierra el
+  turno, para poder completar peticiones con varias acciones.
   `http_429` y `max_turns` devuelven un mensaje útil en vez de una respuesta
   vacía.
 - Telegram por polling saliente con backoff (5 s→60 s); respuestas por

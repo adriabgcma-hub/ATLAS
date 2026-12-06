@@ -1142,10 +1142,12 @@ Cambio de política decidido por el usuario y aplicado en el relay:
   acepta `actions` 1–6 en una llamada; `parallel_tool_calls` y
   `reasoning_effort=low` (configurable) reducen turnos y tokens de razonamiento;
   `max_completion_tokens` queda en 600 por defecto. Un único efecto trivial
-  (`open_url`, apps, media, ventanas, teclado) usa su texto como respuesta sin
-  gastar otro turno. Los resultados que vuelven al modelo se recortan (4.000
-  caracteres en captura, sistema, terminal y calendario) y `http_429`/`max_turns`
-  responden con un mensaje útil en vez de quedar vacíos.
+  (`open_url`, media o teclado) usa su texto como respuesta sin gastar otro
+  turno; abrir o mover apps y ventanas sí deja un turno al modelo para completar
+  el resto de la petición y redactar el resultado. Los resultados que vuelven al
+  modelo se recortan (4.000 caracteres en captura, sistema, terminal y
+  calendario) y `http_429`/`max_turns` responden con un mensaje útil en vez de
+  quedar vacíos.
 - **Pruebas**: Python 370 (21 de permisos, plan, batching y tokens; 1 de
   normalización de terminal), frontend 75 (2 de etiqueta del plan), `tsc -b` y
   `lint` limpios.

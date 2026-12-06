@@ -260,6 +260,31 @@ class TokenOptimizationTests(unittest.TestCase):
         self.assertIsNone(
             atlas_relay.direct_reply([listing], "3 ventanas", "succeeded"))
 
+    def test_apps_y_ventanas_no_cierran_el_turno(self):
+        """Abrir o mover deja hablar al modelo para completar el resto."""
+        for name, args in (
+            ("hefesto_apps", {"action": "open", "name": "Spotify"}),
+            ("hefesto_windows", {"action": "move", "app": "Spotify",
+                                 "place": "center"}),
+        ):
+            with self.subTest(name=name):
+                self.assertIsNone(atlas_relay.direct_reply(
+                    [call(name, args)], "ok", "succeeded"))
+
+    def test_peticion_con_varias_acciones_no_se_corta(self):
+        call_ = call("hefesto_media", {"action": "volume_up"})
+        self.assertEqual(
+            atlas_relay.direct_reply([call_], "Volumen 2", "succeeded",
+                                     "sube el volumen"),
+            "Volumen 2")
+        for text in ("sube el volumen y baja el brillo",
+                     "abre Spotify, por favor",
+                     "abre Spotify\ny pon música",
+                     "sube el volumen e ilumina la pantalla"):
+            with self.subTest(text=text):
+                self.assertIsNone(atlas_relay.direct_reply(
+                    [call_], "Volumen 2", "succeeded", text))
+
     def test_errores_con_mensaje_util(self):
         self.assertIn("limitado", atlas_relay.completion_error_text("http_429"))
         self.assertIn("dividir", atlas_relay.completion_error_text("max_turns"))
