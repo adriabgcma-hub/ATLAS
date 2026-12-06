@@ -826,6 +826,30 @@ class AppFlowTests(unittest.TestCase):
         self.assertIn("pantalla «C27R500»", out)
         self.assertEqual(len(self.journal.submits), 3)
 
+    def test_open_reintenta_si_el_mac_aun_no_responde(self):
+        """Recién abierta, la app puede devolver AX cannot complete (-25204)."""
+        sid = self.brain._active()["id"]
+        self.journal.accept("inv-apps")
+        self.journal.accept("inv-move-1")
+        self.journal.accept("inv-move-2")
+        self.journal.outcomes["inv-apps"] = {"state": "succeeded",
+                                             "output": {"text": "Abierta «Qoder»"}}
+        self.journal.outcomes["inv-move-1"] = {
+            "state": "succeeded",
+            "output": {"text": "no se pudo mover la ventana: AX -25204"}}
+        self.journal.outcomes["inv-move-2"] = {
+            "state": "succeeded",
+            "output": {"text": "Ventana «Qoder» de «Qoder» centrada en la pantalla "
+                               "«Sidecar Display» en 10,20 (800×600)"}}
+        with mock.patch("atlas_relay.time.sleep") as sleep:
+            out = self.brain.execute_tool(
+                "hefesto_apps",
+                {"action": "open", "name": "Qoder", "screen": "retina"},
+                {**JOB, "session_id": sid})
+        sleep.assert_called_once_with(0.4)
+        self.assertIn("pantalla «Sidecar Display»", out)
+        self.assertEqual(len(self.journal.submits), 3)
+
     def test_open_con_screen_avisa_si_no_pudo_colocar(self):
         sid = self.brain._active()["id"]
         self.journal.accept("inv-apps")

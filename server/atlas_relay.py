@@ -1920,7 +1920,8 @@ class Brain:
             if isinstance(output, str):
                 return output
             text = str(output.get("text") or "")
-            if not text.startswith("no encuentro una ventana de"):
+            if not (text.startswith("no encuentro una ventana de")
+                    or text.startswith("no se pudo mover la ventana: AX")):
                 return text
             last = text
             if attempt < 5:

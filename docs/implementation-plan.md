@@ -241,7 +241,8 @@ de prueba autorizados por el usuario (2026-10-28).
       **2026-12-06 (soporte de pantallas):** `move_window` acepta `screen`
       (`main`/`secondary`/`retina`) y `hefesto_apps open` abre y coloca la
       ventana en la pantalla pedida, con reintentos mientras la app crea la
-      ventana. La selección es pura y probada (`select_screen`), y la respuesta
+      ventana o su Accessibility aún no responde. La selección es pura y probada
+      (`select_screen`), y la respuesta
       incluye el nombre real de la pantalla. Pendiente de prueba en vivo con el
       bundle, despliegue del relay y registro de resultados.
 - [x] Terminal de consulta (2026-11-02/03, puerta 6, corte 1): protocolo v8 con

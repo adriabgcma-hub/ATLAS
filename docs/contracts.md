@@ -488,7 +488,9 @@ turno). `open` acepta `screen` (`main`, `secondary`, `retina`) y `place`
 ventana aparece (hasta 6 intentos separados 0,4 s), delega `hefesto.windows`
 `move_window` para colocarla (centrada por defecto) y devuelve un texto que une
 la apertura y la colocación; si la ventana no llega o la pantalla no existe,
-lo dice en vez de afirmar que quedó colocada. Ese texto vuelve al modelo y no
+lo dice en vez de afirmar que quedó colocada. Reintenta hasta 6 veces, cada
+0,4 s, mientras la ventana no exista o el Mac devuelva un error AX transitorio
+(recién abierta, la app puede no responder aún). Ese texto vuelve al modelo y no
 cierra el turno, para que pueda completar otras acciones de la misma petición.
 `screen`/`place` solo valen para
 `open` y se validan antes de delegar. El journal trata `hefesto.apps` como

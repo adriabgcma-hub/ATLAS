@@ -434,7 +434,8 @@ pregunta antes de abrir.
    `crates/atlas-mac/src/windows.rs` (`select_screen`), y el puente añade el
    nombre real de la pantalla a la respuesta. `hefesto_apps open` acepta
    `screen`/`place`: el relay abre la app y delega `move_window` en cuanto la
-   ventana existe (hasta 6 intentos de 0,4 s); si no aparece, lo dice. La
+   ventana existe (hasta 6 intentos de 0,4 s, también ante errores AX
+   transitorios); si no aparece, lo dice. La
    captura sigue siendo `target: screen` y no se ve afectada.
    **Corte 4 — capturas (`hefesto_capture`, 2026-11-03, protocolo v9):**
    `hefesto.capture` con `target: screen` captura con `/usr/sbin/screencapture`,
