@@ -6,10 +6,11 @@
 //! starts a task the executor has not authorized.
 
 use crate::client::HefestoClient;
-use crate::executor::{Clock, Executor};
+use crate::executor::{Clock, ExecutionMeta, ExecutionPlan, Executor};
 use crate::wire::*;
 use crate::{Error, Result};
 use serde::Serialize;
+use std::sync::mpsc;
 use std::time::Duration;
 
 pub const HEARTBEAT_EVERY: Duration = Duration::from_secs(5);
@@ -121,9 +122,24 @@ fn classify(error: Error) -> Failure {
 
 type Step<T> = std::result::Result<T, Failure>;
 
+struct PendingExecution {
+    meta: ExecutionMeta,
+    id: u64,
+}
+
 struct Session {
     instance: OpaqueId,
     executor: Executor,
+    pending: Option<PendingExecution>,
+    pending_rx: Option<mpsc::Receiver<(u64, Result<OutputPayload>)>>,
+    next_id: u64,
+}
+
+fn echo_badge(invocation: &Invocation) -> Option<String> {
+    match &invocation.arguments {
+        ToolArguments::Echo(payload) => Some(payload.text.as_str().to_string()),
+        _ => None,
+    }
 }
 
 impl Session {
@@ -175,7 +191,10 @@ impl Session {
     }
 
     fn poll<T: Transport>(&mut self, transport: &T, now: Clock) -> Step<Option<String>> {
-        if self.executor.is_suspended() {
+        // One execution at a time: while a worker computes, keep polling the
+        // relay for new work only after it finishes (the heartbeat is
+        // independent and never blocked by this).
+        if self.executor.is_suspended() || self.pending_rx.is_some() {
             return Ok(None);
         }
         let Some(generation) = self.executor.generation() else {
@@ -186,17 +205,83 @@ impl Session {
         let Some(invocation) = response.invocation else {
             return Ok(None);
         };
-        let result = match self.executor.execute(&invocation, now) {
-            Ok(result) => result,
+        match self.executor.prepare_execution(&invocation, now) {
+            Ok(ExecutionPlan::Cached(result)) => {
+                let badge = echo_badge(&invocation);
+                transport.result(&result).map_err(classify)?;
+                Ok(badge)
+            }
+            Ok(ExecutionPlan::Pending(plan)) => {
+                let id = self.next_id;
+                self.next_id = self.next_id.wrapping_add(1);
+                let (meta, compute) = plan.into_parts();
+                let (tx, rx) = mpsc::channel();
+                let spawned = std::thread::Builder::new()
+                    .name("hefesto-tool".into())
+                    .spawn(move || {
+                        let _ = tx.send((id, compute()));
+                    });
+                if spawned.is_err() {
+                    // The worker could not start: the compute closure was
+                    // consumed by the failed spawn, so this instance can no
+                    // longer be trusted for this invocation.
+                    return Err(Failure::Lost(Error::Transport));
+                }
+                self.pending = Some(PendingExecution { meta, id });
+                self.pending_rx = Some(rx);
+                Ok(None)
+            }
             // Delivered too late: the relay will expire it; never retry an echo.
+            Err(Error::InvocationExpired) => Ok(None),
+            Err(error) => Err(classify(error)),
+        }
+    }
+
+    /// Completes a finished worker execution without blocking the runtime tick:
+    /// the heartbeat keeps flowing while a slow tool (e.g. Accessibility) runs.
+    fn poll_pending<T: Transport>(&mut self, transport: &T, now: Clock) -> Step<Option<String>> {
+        if self.pending_rx.is_none() {
+            return Ok(None);
+        }
+        // A local/remote abort invalidates any in-flight computation.
+        if self.executor.is_suspended() {
+            self.pending = None;
+            self.pending_rx = None;
+            return Ok(None);
+        }
+        let received = match self.pending_rx.as_ref() {
+            Some(rx) => rx.try_recv(),
+            None => return Ok(None),
+        };
+        let (id, output) = match received {
+            Ok(value) => value,
+            Err(mpsc::TryRecvError::Empty) => return Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                // The worker panicked or vanished: drop the work and let the
+                // relay expire the invocation.
+                self.pending = None;
+                self.pending_rx = None;
+                return Ok(None);
+            }
+        };
+        let Some(pending) = self.pending.take() else {
+            self.pending_rx = None;
+            return Ok(None);
+        };
+        self.pending_rx = None;
+        if pending.id != id {
+            return Ok(None);
+        }
+        let badge = echo_badge(&pending.meta.invocation);
+        let output = match output {
+            Ok(output) => output,
             Err(Error::InvocationExpired) => return Ok(None),
             Err(error) => return Err(classify(error)),
         };
-        // Only echo text is surfaced to the UI; write content never reaches it.
-        let badge = match &invocation.arguments {
-            ToolArguments::Echo(payload) => Some(payload.text.as_str().to_string()),
-            _ => None,
-        };
+        let result = self
+            .executor
+            .complete_execution(pending.meta, output, now)
+            .map_err(classify)?;
         transport.result(&result).map_err(classify)?;
         Ok(badge)
     }
@@ -351,6 +436,12 @@ impl<T: Transport> Runtime<T> {
             self.register(now);
             return;
         }
+        // Finish any completed tool execution first, so a slow Accessibility
+        // call never delays the heartbeat below.
+        self.poll_pending(now);
+        if self.session.is_none() || !self.registered {
+            return;
+        }
         if due(self.last_heartbeat, now.monotonic(), HEARTBEAT_EVERY) {
             self.heartbeat(now);
             return;
@@ -443,7 +534,13 @@ impl<T: Transport> Runtime<T> {
         if let Some(bridge) = &self.open_url_bridge {
             executor = executor.with_open_url_bridge(bridge.clone());
         }
-        self.session = Some(Session { instance, executor });
+        self.session = Some(Session {
+            instance,
+            executor,
+            pending: None,
+            pending_rx: None,
+            next_id: 0,
+        });
         self.registered = false;
         self.last_heartbeat = None;
         self.last_poll = None;
@@ -489,6 +586,24 @@ impl<T: Transport> Runtime<T> {
             None => return,
         };
         self.last_poll = Some(now.monotonic());
+        match outcome {
+            Ok(Some(text)) => {
+                self.last_echo = Some(text);
+                self.sync_phase();
+            }
+            Ok(None) => {}
+            Err(Failure::Rejected) => self.resync(now),
+            Err(Failure::Lost(error)) => self.reset(now, RECONNECT_DELAY, error),
+        }
+    }
+
+    /// Drains a finished worker execution. Runs every tick before the heartbeat
+    /// so the lease is renewed even while a tool blocks on the worker thread.
+    fn poll_pending(&mut self, now: Clock) {
+        let outcome = match self.session.as_mut() {
+            Some(session) => session.poll_pending(&self.transport, now),
+            None => return,
+        };
         match outcome {
             Ok(Some(text)) => {
                 self.last_echo = Some(text);
@@ -833,6 +948,14 @@ mod tests {
         assert_eq!(runtime.snapshot().generation, Some(2));
 
         runtime.tick(clock(2_000));
+        // The echo is computed on a worker thread; drain it on later ticks.
+        for _ in 0..100 {
+            runtime.tick(clock(2_100));
+            if !runtime.transport.state.borrow().results.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         let state = runtime.transport.state.borrow();
         assert_eq!(state.results.len(), 1);
         assert_eq!(state.results[0].output.text_value().unwrap(), "hola");

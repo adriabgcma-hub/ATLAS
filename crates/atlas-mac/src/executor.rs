@@ -26,7 +26,7 @@ impl Clock {
 }
 
 #[derive(Clone, Copy)]
-struct Deadline {
+pub(crate) struct Deadline {
     wall: UnixMillis,
     monotonic: Duration,
 }
@@ -74,6 +74,42 @@ struct CompletedInvocation {
     result: ResultRequest,
     deadline: Deadline,
     revision: u64,
+}
+
+/// Metadatos de una invocación validada, listos para completarla en el hilo del
+/// runtime mientras el cómputo (que puede bloquear, p. ej. Accessibility) corre
+/// en un hilo aparte. El runtime sigue renovando el lease.
+pub(crate) struct ExecutionMeta {
+    pub invocation: Invocation,
+    pub deadline: Deadline,
+    pub revision: u64,
+}
+
+/// Una invocación validada cuyo cómputo aún no se ha hecho. `compute` puede
+/// bloquear; se ejecuta fuera del hilo del runtime.
+pub(crate) struct PreparedExecution {
+    pub meta: ExecutionMeta,
+    compute: Box<dyn FnOnce() -> Result<OutputPayload> + Send>,
+}
+
+impl PreparedExecution {
+    /// Separa los metadatos (para el runtime) del cómputo (para el worker).
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        ExecutionMeta,
+        Box<dyn FnOnce() -> Result<OutputPayload> + Send>,
+    ) {
+        (self.meta, self.compute)
+    }
+}
+
+/// Resultado de validar una entrega: ya estaba hecha o hay que computarla.
+pub(crate) enum ExecutionPlan {
+    /// La invocación ya se ejecutó: reenviar el resultado cacheado.
+    Cached(ResultRequest),
+    /// Validada y pendiente de computar.
+    Pending(PreparedExecution),
 }
 
 pub struct Executor {
@@ -373,6 +409,24 @@ impl Executor {
     }
 
     pub fn execute(&mut self, invocation: &Invocation, now: Clock) -> Result<ResultRequest> {
+        match self.prepare_execution(invocation, now)? {
+            ExecutionPlan::Cached(result) => Ok(result),
+            ExecutionPlan::Pending(plan) => {
+                let (meta, compute) = plan.into_parts();
+                let output = compute()?;
+                self.complete_execution(meta, output, now)
+            }
+        }
+    }
+
+    /// Valida la entrega y devuelve el plan: cacheada o pendiente de computar.
+    /// No ejecuta el cómputo: así el runtime puede seguir renovando el lease
+    /// mientras un worker hace el trabajo que puede bloquear.
+    pub(crate) fn prepare_execution(
+        &mut self,
+        invocation: &Invocation,
+        now: Clock,
+    ) -> Result<ExecutionPlan> {
         let now = self.check_lease(now)?;
         if !self.online {
             return Err(Error::Offline);
@@ -396,7 +450,7 @@ impl Executor {
             if !completed.deadline.is_live(now) {
                 return Err(Error::InvocationExpired);
             }
-            return Ok(completed.result.clone());
+            return Ok(ExecutionPlan::Cached(completed.result.clone()));
         }
         let remaining = invocation
             .expires_at_unix_ms
@@ -405,76 +459,31 @@ impl Executor {
             .filter(|remaining| *remaining > 0)
             .ok_or(Error::InvocationExpired)?;
         let deadline = Deadline::from_start(now, remaining.min(LEASE_MILLIS))?;
-        let output = match (&invocation.tool_id, &invocation.arguments) {
-            (ToolId::Echo, ToolArguments::Echo(payload)) => {
-                OutputPayload::text(payload.text.as_str())?
-            }
-            (ToolId::ListDir, ToolArguments::Path(payload)) => {
-                OutputPayload::text(crate::tools::list_dir(&self.roots, payload.path.as_str()))?
-            }
-            (ToolId::ReadFile, ToolArguments::Path(payload)) => {
-                OutputPayload::text(crate::tools::read_file(&self.roots, payload.path.as_str()))?
-            }
-            (ToolId::WriteFile, ToolArguments::Write(payload)) => {
-                OutputPayload::text(crate::tools::write_file(
-                    &self.roots,
-                    payload.path.as_str(),
-                    payload.content.as_str(),
-                    payload.expected_hash.as_ref().map(|hash| hash.as_str()),
-                ))?
-            }
-            (ToolId::Rename, ToolArguments::Rename(payload)) => OutputPayload::text(
-                crate::tools::rename(&self.roots, payload.from.as_str(), payload.to.as_str()),
-            )?,
-            (ToolId::FileInfo, ToolArguments::Path(payload)) => {
-                match crate::tools::file_info(&self.roots, payload.path.as_str()) {
-                    Ok(info) => OutputPayload::Info(FileInfoOutput {
-                        exists: info.exists,
-                        size: info.size,
-                        sha256: info.sha256.as_deref().map(ContentHash::new).transpose()?,
-                    }),
-                    Err(text) => OutputPayload::text(text)?,
-                }
-            }
-            (ToolId::Apps, ToolArguments::Apps(payload)) => match &self.app_bridge {
-                Some(bridge) => crate::apps::handle_apps(bridge.as_ref(), payload)?,
-                None => OutputPayload::text("Hefesto no puede gestionar apps")?,
+        let compute = self.compute_closure(invocation)?;
+        Ok(ExecutionPlan::Pending(PreparedExecution {
+            meta: ExecutionMeta {
+                invocation: invocation.clone(),
+                deadline,
+                revision: self.revision,
             },
-            (ToolId::Keyboard, ToolArguments::Keyboard(payload)) => match &self.keyboard_bridge {
-                Some(bridge) => crate::keyboard::handle_keyboard(bridge.as_ref(), payload)?,
-                None => OutputPayload::text("Hefesto no puede teclear")?,
-            },
-            (ToolId::Media, ToolArguments::Media(payload)) => match &self.keyboard_bridge {
-                Some(bridge) => crate::media::handle_media(bridge.as_ref(), payload)?,
-                None => OutputPayload::text("Hefesto no puede controlar multimedia")?,
-            },
-            (ToolId::Windows, ToolArguments::Windows(payload)) => match &self.window_bridge {
-                Some(bridge) => crate::windows::handle_windows(bridge.as_ref(), payload)?,
-                None => OutputPayload::text("Hefesto no puede gestionar ventanas")?,
-            },
-            (ToolId::System, ToolArguments::System(payload)) => match &self.system_bridge {
-                Some(bridge) => crate::system::handle_system(bridge.as_ref(), payload)?,
-                None => OutputPayload::text("Hefesto no puede consultar el sistema")?,
-            },
-            (ToolId::Terminal, ToolArguments::Terminal(payload)) => match &self.terminal_bridge {
-                Some(bridge) => crate::terminal::handle_terminal(bridge.as_ref(), payload)?,
-                None => OutputPayload::text("Hefesto no puede ejecutar comandos")?,
-            },
-            (ToolId::Capture, ToolArguments::Capture(payload)) => match &self.capture_bridge {
-                Some(bridge) => crate::capture::handle_capture(bridge.as_ref(), payload)?,
-                None => OutputPayload::text("Hefesto no puede capturar la pantalla")?,
-            },
-            (ToolId::OpenUrl, ToolArguments::OpenUrl(payload)) => match &self.open_url_bridge {
-                Some(bridge) => crate::open_url::handle_open_url(bridge.as_ref(), payload)?,
-                None => OutputPayload::text("Hefesto no puede abrir la web")?,
-            },
-            _ => return Err(Error::InvalidArguments),
-        };
+            compute,
+        }))
+    }
+
+    /// Registra el resultado de una invocación ya computada y devuelve la
+    /// petición de resultado para enviar al relay.
+    pub(crate) fn complete_execution(
+        &mut self,
+        meta: ExecutionMeta,
+        output: OutputPayload,
+        now: Clock,
+    ) -> Result<ResultRequest> {
+        let now = self.check_lease(now)?;
         let result = ResultRequest {
             protocol_version: ProtocolVersion,
             instance_id: self.instance_id.clone(),
-            generation: invocation.generation,
-            invocation_id: invocation.invocation_id.clone(),
+            generation: meta.invocation.generation,
+            invocation_id: meta.invocation.invocation_id.clone(),
             output,
         };
         // Purga las invocaciones ya expiradas: sin esto el mapa crece con
@@ -483,15 +492,161 @@ impl Executor {
         self.completed
             .retain(|_, entry| entry.invocation.expires_at_unix_ms.get() > now_ms);
         self.completed.insert(
-            invocation.invocation_id.clone(),
+            meta.invocation.invocation_id.clone(),
             CompletedInvocation {
-                invocation: invocation.clone(),
+                invocation: meta.invocation,
                 result: result.clone(),
-                deadline,
-                revision: self.revision,
+                deadline: meta.deadline,
+                revision: meta.revision,
             },
         );
         Ok(result)
+    }
+
+    /// Construye el cómputo de la herramienta con datos owned (clones), para
+    /// poder moverlo a un hilo de trabajo sin tocar el estado del executor.
+    fn compute_closure(
+        &self,
+        invocation: &Invocation,
+    ) -> Result<Box<dyn FnOnce() -> Result<OutputPayload> + Send>> {
+        let closure: Box<dyn FnOnce() -> Result<OutputPayload> + Send> =
+            match (&invocation.tool_id, &invocation.arguments) {
+                (ToolId::Echo, ToolArguments::Echo(payload)) => {
+                    let text = payload.text.as_str().to_string();
+                    Box::new(move || OutputPayload::text(text))
+                }
+                (ToolId::ListDir, ToolArguments::Path(payload)) => {
+                    let roots = self.roots.clone();
+                    let path = payload.path.as_str().to_string();
+                    Box::new(move || OutputPayload::text(crate::tools::list_dir(&roots, &path)))
+                }
+                (ToolId::ReadFile, ToolArguments::Path(payload)) => {
+                    let roots = self.roots.clone();
+                    let path = payload.path.as_str().to_string();
+                    Box::new(move || OutputPayload::text(crate::tools::read_file(&roots, &path)))
+                }
+                (ToolId::WriteFile, ToolArguments::Write(payload)) => {
+                    let roots = self.roots.clone();
+                    let path = payload.path.as_str().to_string();
+                    let content = payload.content.as_str().to_string();
+                    let expected = payload
+                        .expected_hash
+                        .as_ref()
+                        .map(|hash| hash.as_str().to_string());
+                    Box::new(move || {
+                        OutputPayload::text(crate::tools::write_file(
+                            &roots,
+                            &path,
+                            &content,
+                            expected.as_deref(),
+                        ))
+                    })
+                }
+                (ToolId::Rename, ToolArguments::Rename(payload)) => {
+                    let roots = self.roots.clone();
+                    let from = payload.from.as_str().to_string();
+                    let to = payload.to.as_str().to_string();
+                    Box::new(move || OutputPayload::text(crate::tools::rename(&roots, &from, &to)))
+                }
+                (ToolId::FileInfo, ToolArguments::Path(payload)) => {
+                    let roots = self.roots.clone();
+                    let path = payload.path.as_str().to_string();
+                    Box::new(move || {
+                        Ok(match crate::tools::file_info(&roots, &path) {
+                            Ok(info) => OutputPayload::Info(FileInfoOutput {
+                                exists: info.exists,
+                                size: info.size,
+                                sha256: info.sha256.as_deref().map(ContentHash::new).transpose()?,
+                            }),
+                            Err(text) => OutputPayload::text(text)?,
+                        })
+                    })
+                }
+                (ToolId::Apps, ToolArguments::Apps(payload)) => match &self.app_bridge {
+                    Some(bridge) => {
+                        let bridge = bridge.clone();
+                        let payload = payload.clone();
+                        Box::new(move || crate::apps::handle_apps(bridge.as_ref(), &payload))
+                    }
+                    None => Box::new(|| OutputPayload::text("Hefesto no puede gestionar apps")),
+                },
+                (ToolId::Keyboard, ToolArguments::Keyboard(payload)) => {
+                    match &self.keyboard_bridge {
+                        Some(bridge) => {
+                            let bridge = bridge.clone();
+                            let payload = payload.clone();
+                            Box::new(move || {
+                                crate::keyboard::handle_keyboard(bridge.as_ref(), &payload)
+                            })
+                        }
+                        None => Box::new(|| OutputPayload::text("Hefesto no puede teclear")),
+                    }
+                }
+                (ToolId::Media, ToolArguments::Media(payload)) => match &self.keyboard_bridge {
+                    Some(bridge) => {
+                        let bridge = bridge.clone();
+                        let payload = payload.clone();
+                        Box::new(move || crate::media::handle_media(bridge.as_ref(), &payload))
+                    }
+                    None => {
+                        Box::new(|| OutputPayload::text("Hefesto no puede controlar multimedia"))
+                    }
+                },
+                (ToolId::Windows, ToolArguments::Windows(payload)) => match &self.window_bridge {
+                    Some(bridge) => {
+                        let bridge = bridge.clone();
+                        let payload = payload.clone();
+                        Box::new(move || crate::windows::handle_windows(bridge.as_ref(), &payload))
+                    }
+                    None => Box::new(|| OutputPayload::text("Hefesto no puede gestionar ventanas")),
+                },
+                (ToolId::System, ToolArguments::System(payload)) => match &self.system_bridge {
+                    Some(bridge) => {
+                        let bridge = bridge.clone();
+                        let payload = payload.clone();
+                        Box::new(move || crate::system::handle_system(bridge.as_ref(), &payload))
+                    }
+                    None => {
+                        Box::new(|| OutputPayload::text("Hefesto no puede consultar el sistema"))
+                    }
+                },
+                (ToolId::Terminal, ToolArguments::Terminal(payload)) => {
+                    match &self.terminal_bridge {
+                        Some(bridge) => {
+                            let bridge = bridge.clone();
+                            let payload = payload.clone();
+                            Box::new(move || {
+                                crate::terminal::handle_terminal(bridge.as_ref(), &payload)
+                            })
+                        }
+                        None => {
+                            Box::new(|| OutputPayload::text("Hefesto no puede ejecutar comandos"))
+                        }
+                    }
+                }
+                (ToolId::Capture, ToolArguments::Capture(payload)) => match &self.capture_bridge {
+                    Some(bridge) => {
+                        let bridge = bridge.clone();
+                        let payload = payload.clone();
+                        Box::new(move || crate::capture::handle_capture(bridge.as_ref(), &payload))
+                    }
+                    None => {
+                        Box::new(|| OutputPayload::text("Hefesto no puede capturar la pantalla"))
+                    }
+                },
+                (ToolId::OpenUrl, ToolArguments::OpenUrl(payload)) => match &self.open_url_bridge {
+                    Some(bridge) => {
+                        let bridge = bridge.clone();
+                        let payload = payload.clone();
+                        Box::new(move || {
+                            crate::open_url::handle_open_url(bridge.as_ref(), &payload)
+                        })
+                    }
+                    None => Box::new(|| OutputPayload::text("Hefesto no puede abrir la web")),
+                },
+                _ => return Err(Error::InvalidArguments),
+            };
+        Ok(closure)
     }
 
     fn apply_status(&mut self, status: &Status) -> Result<()> {

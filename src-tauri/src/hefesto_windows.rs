@@ -19,6 +19,7 @@
 //! disponibles en el resto de plataformas.
 
 use std::ffi::c_void;
+use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -58,6 +59,10 @@ const MAIN_ROUNDTRIP: Duration = Duration::from_secs(5);
 /// intentos cortos fuera del hilo principal.
 const FRONTMOST_ATTEMPTS: u32 = 12;
 const FRONTMOST_PAUSE: Duration = Duration::from_millis(50);
+/// Reintentos para errores AX transitorios (-25200, -25204) al mover/redimensionar.
+/// Coincide con el patrón del servidor (d1f78e3): 6 intentos × 0.4 s.
+const AX_WRITE_ATTEMPTS: u32 = 6;
+const AX_WRITE_PAUSE: Duration = Duration::from_millis(400);
 /// Una app colgada no debe retener el hilo principal más de 2 s por mensaje.
 const MESSAGING_TIMEOUT: f32 = 2.0;
 
@@ -286,6 +291,74 @@ fn perform_action(element: AXUIElementRef, action: &str) -> Result<(), WindowFai
     }
 }
 
+/// ¿Es un error AX transitorio que merece reintento? (-25200 = kAXErrorFailure,
+/// -25204 = kAXErrorCannotComplete). Apps ocupadas (Electron, apps pesadas)
+/// pueden devolverlos momentáneamente.
+fn is_transient_ax_error(failure: &WindowFailure) -> bool {
+    matches!(failure, WindowFailure::Detail(msg) if msg.starts_with("AX -25200") || msg.starts_with("AX -25204"))
+}
+
+/// Ejecuta una operación de escritura AX con reintentos ante errores transitorios.
+/// Se ejecuta en el hilo principal; el llamante (worker) espera fuera.
+fn ax_write_with_retry<F, T>(mut op: F) -> Result<T, WindowFailure>
+where
+    F: FnMut() -> Result<T, WindowFailure>,
+{
+    let mut last_err = None;
+    for attempt in 0..AX_WRITE_ATTEMPTS {
+        match op() {
+            Ok(v) => return Ok(v),
+            Err(e) if is_transient_ax_error(&e) && attempt + 1 < AX_WRITE_ATTEMPTS => {
+                last_err = Some(e);
+                std::thread::sleep(AX_WRITE_PAUSE);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| WindowFailure::Detail("ax_write_retry_exhausted".to_owned())))
+}
+
+/// Intenta mover/redimensionar vía AppleScript (System Events) como último recurso.
+/// Útil para apps Electron/CEF que no exponen setters AX de posición/tamaño.
+fn applescript_set_window_bounds(
+    app_name: &str,
+    x: i32,
+    y: i32,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Result<(), WindowFailure> {
+    let app_name = app_name.replace('"', "\\\"");
+    let mut args = vec![
+        "tell application \"System Events\"".to_string(),
+        format!("tell process \"{}\"", app_name),
+        "tell window 1".to_string(),
+    ];
+    if let (Some(w), Some(h)) = (width, height) {
+        args.push(format!("set position to {{ {}, {} }}", x, y));
+        args.push(format!("set size to {{ {}, {} }}", w, h));
+    } else {
+        args.push(format!("set position to {{ {}, {} }}", x, y));
+    }
+    args.push("end tell".to_string());
+    args.push("end tell".to_string());
+    args.push("end tell".to_string());
+
+    let mut cmd = Command::new("osascript");
+    for arg in args {
+        cmd.arg("-e").arg(arg);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| WindowFailure::Detail(format!("osascript spawn: {}", e)))?;
+
+    if output.status.success() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&output.stderr);
+        Err(WindowFailure::Detail(format!("osascript: {}", err)))
+    }
+}
+
 /// Ventanas de la app (`AXWindows`). Cada elemento se retiene para que siga
 /// vivo cuando el array de origen se libere al final de la función.
 fn ax_windows(element: AXUIElementRef) -> Result<Vec<CFType>, WindowFailure> {
@@ -316,9 +389,8 @@ fn ax_windows(element: AXUIElementRef) -> Result<Vec<CFType>, WindowFailure> {
 }
 
 /// Peso de una ventana operable: 0 estándar, 1 diálogo o flotante, 2 sin
-/// subrol. Los elementos que no son `AXWindow` (el escritorio de Finder es un
-/// `AXScrollArea`) quedan fuera. Antes solo se aceptaba `AXStandardWindow` y
-/// Safari, con un diálogo abierto, aparecía como si no tuviera ventanas.
+/// subrol, 3 otro subrol conocido. Los elementos que no son `AXWindow`
+/// (el escritorio de Finder es un `AXScrollArea`) quedan fuera.
 fn window_rank(element: AXUIElementRef) -> Option<u8> {
     if ax_string(element, "AXRole").as_deref() != Some("AXWindow") {
         return None;
@@ -327,7 +399,7 @@ fn window_rank(element: AXUIElementRef) -> Option<u8> {
         Some("AXStandardWindow") => Some(0),
         Some("AXDialog") | Some("AXFloatingWindow") | Some("AXSystemDialog") => Some(1),
         None => Some(2),
-        Some(_) => None,
+        Some(_) => Some(3), // Otros subroles (p.ej. apps Electron) también son operables
     }
 }
 
@@ -448,9 +520,9 @@ fn screen_bounds() -> Option<(f64, f64, f64, f64)> {
     // Si el runtime no nos marca como hilo principal, no se acota a ciegas.
     let mtm = MainThreadMarker::new()?;
     let screens = NSScreen::screens(mtm).to_vec();
-    // Las coordenadas AX/CG se anclan a la pantalla principal (la del menú),
-    // que es la primera de `NSScreen::screens`, no la de la ventana clave.
-    let main_height = screens.first()?.frame().size.height;
+    let main_screen = NSScreen::mainScreen(mtm)?;
+    // Las coordenadas AX/CG se anclan a la pantalla principal (la del menú).
+    let main_height = main_screen.frame().size.height;
     let frames: Vec<(f64, f64, f64, f64)> = screens
         .iter()
         .map(|screen| {
@@ -496,8 +568,9 @@ fn visible_bounds_for(
         .first()
         .map(|screen| screen.frame().size.height)
         .ok_or_else(|| WindowFailure::Detail("sin pantallas".to_owned()))?;
+    let main_screen = NSScreen::mainScreen(mtm);
     let mut candidates: Vec<(ScreenInfo, AxRect)> = Vec::new();
-    for (index, screen) in screens.iter().enumerate() {
+    for screen in screens.iter() {
         let visible = screen.visibleFrame();
         let ax = (
             visible.origin.x,
@@ -509,7 +582,7 @@ fn visible_bounds_for(
         candidates.push((
             ScreenInfo {
                 name: screen.localizedName().to_string(),
-                main: index == 0,
+                main: main_screen.as_ref() == Some(screen),
                 scale: screen.backingScaleFactor(),
                 area: frame.size.width * frame.size.height,
             },
@@ -594,12 +667,24 @@ fn place_on(
         visible.1 + visible.3,
     ));
     let (x, y) = clamp_position(to_i32(x), to_i32(y), bounds);
-    set_size(
-        located.element.as_CFTypeRef(),
-        to_u32(width),
-        to_u32(height),
-    )?;
-    set_point(located.element.as_CFTypeRef(), x, y)?;
+    let element = located.element.as_CFTypeRef();
+    let app_name = &located.info.app;
+    ax_write_with_retry(|| set_size(element, to_u32(width), to_u32(height)))
+        .or_else(|e| {
+            if is_transient_ax_error(&e) {
+                applescript_set_window_bounds(app_name, x, y, Some(to_u32(width)), Some(to_u32(height)))
+            } else {
+                Err(e)
+            }
+        })?;
+    ax_write_with_retry(|| set_point(element, x, y))
+        .or_else(|e| {
+            if is_transient_ax_error(&e) {
+                applescript_set_window_bounds(app_name, x, y, None, None)
+            } else {
+                Err(e)
+            }
+        })?;
     let info = refresh(&located.element, &located.info.app)?;
     Ok(PlacedWindow {
         info,
@@ -688,7 +773,16 @@ fn list_on_main(filter: Option<&str>) -> Result<Vec<WindowInfo>, WindowFailure> 
 fn move_on_main(target: &WindowTarget, x: i32, y: i32) -> Result<WindowInfo, WindowFailure> {
     let located = locate(target)?;
     let (x, y) = clamp_position(x, y, screen_bounds());
-    set_point(located.element.as_CFTypeRef(), x, y)?;
+    let element = located.element.as_CFTypeRef();
+    let app_name = &located.info.app;
+    ax_write_with_retry(|| set_point(element, x, y))
+        .or_else(|e| {
+            if is_transient_ax_error(&e) {
+                applescript_set_window_bounds(app_name, x, y, None, None)
+            } else {
+                Err(e)
+            }
+        })?;
     refresh(&located.element, &located.info.app)
 }
 
@@ -700,7 +794,16 @@ fn resize_on_main(
     let located = locate(target)?;
     let width = width.clamp(100, 10_000);
     let height = height.clamp(100, 10_000);
-    set_size(located.element.as_CFTypeRef(), width, height)?;
+    let element = located.element.as_CFTypeRef();
+    let app_name = &located.info.app;
+    ax_write_with_retry(|| set_size(element, width, height))
+        .or_else(|e| {
+            if is_transient_ax_error(&e) {
+                applescript_set_window_bounds(app_name, 0, 0, Some(width), Some(height))
+            } else {
+                Err(e)
+            }
+        })?;
     refresh(&located.element, &located.info.app)
 }
 

@@ -1907,10 +1907,19 @@ class Brain:
 
     def _move_app_window(self, job: dict, app: str, screen: str | None,
                          place: str | None) -> str:
-        """Coloca la ventana de una app recién abierta; reintenta si aún no existe."""
+        """Coloca la ventana de una app recién abierta; reintenta si aún no existe
+        o si cae en la pantalla equivocada."""
         arguments = {"action": "move_window", "app": app, "place": place or "center"}
         if screen is not None:
             arguments["screen"] = screen
+        # Mapeo de pantalla pedida a palabras clave esperadas en la respuesta.
+        expected_screen_keyword = None
+        if screen == "main":
+            expected_screen_keyword = "principal"
+        elif screen == "secondary":
+            expected_screen_keyword = "secundaria"
+        elif screen == "retina":
+            expected_screen_keyword = "retina"
         last = "no encuentro una ventana"
         for attempt in range(6):
             invocation_id, error = self._hefesto_submit("hefesto.windows", job, arguments)
@@ -1920,10 +1929,16 @@ class Brain:
             if isinstance(output, str):
                 return output
             text = str(output.get("text") or "")
+            # Éxito si no es error de ventana no encontrada ni AX
             if not (text.startswith("no encuentro una ventana de")
                     or text.startswith("no se pudo mover la ventana: AX")):
-                return text
-            last = text
+                # Verificar que la ventana cayó en la pantalla pedida
+                if expected_screen_keyword is None or expected_screen_keyword in text:
+                    return text
+                # Pantalla equivocada: reintentar
+                last = text
+            else:
+                last = text
             if attempt < 5:
                 time.sleep(0.4)
         return last
