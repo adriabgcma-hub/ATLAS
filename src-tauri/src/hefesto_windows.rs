@@ -608,7 +608,7 @@ fn visible_bounds_for(
             .ok_or_else(|| WindowFailure::Detail("sin pantallas".to_owned()))?
         }
     };
-    let (info, ax) = &candidates[chosen];
+    let (_info, ax) = &candidates[chosen];
     let label = screen.map(|s| screen_label(s).to_owned());
     Ok((*ax, label))
 }
@@ -670,23 +670,33 @@ fn place_on(
     let (x, y) = clamp_position(to_i32(x), to_i32(y), bounds);
     let element = located.element.as_CFTypeRef();
     let app_name = &located.info.app;
-    ax_write_with_retry(|| set_size(element, to_u32(width), to_u32(height)))
-        .or_else(|e| {
-            if is_transient_ax_error(&e) {
-                applescript_set_window_bounds(app_name, x, y, Some(to_u32(width)), Some(to_u32(height)))
-            } else {
-                Err(e)
-            }
-        })?;
-    ax_write_with_retry(|| set_point(element, x, y))
-        .or_else(|e| {
-            if is_transient_ax_error(&e) {
-                applescript_set_window_bounds(app_name, x, y, None, None)
-            } else {
-                Err(e)
-            }
-        })?;
-    let info = refresh(&located.element, &located.info.app)?;
+
+    // Intentar vía AX con verificación posterior
+    let ax_result = (|| {
+        ax_write_with_retry(|| set_size(element, to_u32(width), to_u32(height)))?;
+        ax_write_with_retry(|| set_point(element, x, y))?;
+        // Verificar que la ventana realmente se movió
+        let info = refresh(&located.element, &located.info.app)?;
+        let moved = (info.x - x).abs() <= 5 && (info.y - y).abs() <= 5
+            && (info.width as i32 - to_i32(width)).abs() <= 5
+            && (info.height as i32 - to_i32(height)).abs() <= 5;
+        if moved {
+            Ok(info)
+        } else {
+            Err(WindowFailure::Detail("ax_write_no_effect".to_owned()))
+        }
+    })();
+
+    // Si AX falló o no tuvo efecto, caer a AppleScript (funciona para Electron)
+    let info = ax_result.or_else(|e| {
+        if is_transient_ax_error(&e) || matches!(e, WindowFailure::Detail(ref msg) if msg == "ax_write_no_effect") {
+            applescript_set_window_bounds(app_name, x, y, Some(to_u32(width)), Some(to_u32(height)))?;
+            refresh(&located.element, &located.info.app)
+        } else {
+            Err(e)
+        }
+    })?;
+
     Ok(PlacedWindow {
         info,
         screen: screen_name,
@@ -776,15 +786,26 @@ fn move_on_main(target: &WindowTarget, x: i32, y: i32) -> Result<WindowInfo, Win
     let (x, y) = clamp_position(x, y, screen_bounds());
     let element = located.element.as_CFTypeRef();
     let app_name = &located.info.app;
-    ax_write_with_retry(|| set_point(element, x, y))
-        .or_else(|e| {
-            if is_transient_ax_error(&e) {
-                applescript_set_window_bounds(app_name, x, y, None, None)
-            } else {
-                Err(e)
-            }
-        })?;
-    refresh(&located.element, &located.info.app)
+
+    let ax_result = (|| {
+        ax_write_with_retry(|| set_point(element, x, y))?;
+        let info = refresh(&located.element, &located.info.app)?;
+        let moved = (info.x - x).abs() <= 5 && (info.y - y).abs() <= 5;
+        if moved {
+            Ok(info)
+        } else {
+            Err(WindowFailure::Detail("ax_write_no_effect".to_owned()))
+        }
+    })();
+
+    ax_result.or_else(|e| {
+        if is_transient_ax_error(&e) || matches!(e, WindowFailure::Detail(ref msg) if msg == "ax_write_no_effect") {
+            applescript_set_window_bounds(app_name, x, y, None, None)?;
+            refresh(&located.element, &located.info.app)
+        } else {
+            Err(e)
+        }
+    })
 }
 
 fn resize_on_main(
@@ -797,15 +818,27 @@ fn resize_on_main(
     let height = height.clamp(100, 10_000);
     let element = located.element.as_CFTypeRef();
     let app_name = &located.info.app;
-    ax_write_with_retry(|| set_size(element, width, height))
-        .or_else(|e| {
-            if is_transient_ax_error(&e) {
-                applescript_set_window_bounds(app_name, 0, 0, Some(width), Some(height))
-            } else {
-                Err(e)
-            }
-        })?;
-    refresh(&located.element, &located.info.app)
+
+    let ax_result = (|| {
+        ax_write_with_retry(|| set_size(element, width, height))?;
+        let info = refresh(&located.element, &located.info.app)?;
+        let resized = (info.width as i32 - width as i32).abs() <= 5
+            && (info.height as i32 - height as i32).abs() <= 5;
+        if resized {
+            Ok(info)
+        } else {
+            Err(WindowFailure::Detail("ax_write_no_effect".to_owned()))
+        }
+    })();
+
+    ax_result.or_else(|e| {
+        if is_transient_ax_error(&e) || matches!(e, WindowFailure::Detail(ref msg) if msg == "ax_write_no_effect") {
+            applescript_set_window_bounds(app_name, 0, 0, Some(width), Some(height))?;
+            refresh(&located.element, &located.info.app)
+        } else {
+            Err(e)
+        }
+    })
 }
 
 /// Pide el foco para la app del objetivo (AXFrontmost + activación AppKit) y
