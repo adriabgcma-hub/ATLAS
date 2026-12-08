@@ -609,7 +609,8 @@ fn visible_bounds_for(
         }
     };
     let (info, ax) = &candidates[chosen];
-    Ok((*ax, screen.map(|_| info.name.clone())))
+    let label = screen.map(|s| screen_label(s).to_owned());
+    Ok((*ax, label))
 }
 
 fn overlap_area(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> f64 {
