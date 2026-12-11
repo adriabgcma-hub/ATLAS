@@ -1,0 +1,12 @@
+// Permite al usuario `atlas` (relay) gestionar atlas-relay vía el panel web.
+// Sin esto, los botones start/stop/restart del panel no pueden prosperar
+// (systemctl de sistema exige polkit para usuarios no-root).
+// Instalar en /etc/polkit-1/rules.d/49-atlas-panel.rules (root:root 644).
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        subject.user == "atlas" &&
+        (action.lookup("unit") == "atlas-relay.service" ||
+         action.lookup("unit") == "atlas-relay")) {
+        return polkit.Result.YES;
+    }
+});
