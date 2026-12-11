@@ -697,7 +697,15 @@ fn place_on(
     let info = ax_result.or_else(|e| {
         if is_transient_ax_error(&e) || matches!(e, WindowFailure::Detail(ref msg) if msg == "ax_write_no_effect") {
             applescript_set_window_bounds(app_name, x, y, Some(to_u32(width)), Some(to_u32(height)))?;
-            refresh(&located.element, &located.info.app)
+            let info = refresh(&located.element, &located.info.app)?;
+            let moved = (info.x - x).abs() <= 5 && (info.y - y).abs() <= 5
+                && (info.width as i32 - to_i32(width)).abs() <= 5
+                && (info.height as i32 - to_i32(height)).abs() <= 5;
+            if moved {
+                Ok(info)
+            } else {
+                Err(WindowFailure::Detail("ax_write_no_effect".to_owned()))
+            }
         } else {
             Err(e)
         }
@@ -807,7 +815,13 @@ fn move_on_main(target: &WindowTarget, x: i32, y: i32) -> Result<WindowInfo, Win
     ax_result.or_else(|e| {
         if is_transient_ax_error(&e) || matches!(e, WindowFailure::Detail(ref msg) if msg == "ax_write_no_effect") {
             applescript_set_window_bounds(app_name, x, y, None, None)?;
-            refresh(&located.element, &located.info.app)
+            let info = refresh(&located.element, &located.info.app)?;
+            let moved = (info.x - x).abs() <= 5 && (info.y - y).abs() <= 5;
+            if moved {
+                Ok(info)
+            } else {
+                Err(WindowFailure::Detail("ax_write_no_effect".to_owned()))
+            }
         } else {
             Err(e)
         }
@@ -840,7 +854,14 @@ fn resize_on_main(
     ax_result.or_else(|e| {
         if is_transient_ax_error(&e) || matches!(e, WindowFailure::Detail(ref msg) if msg == "ax_write_no_effect") {
             applescript_set_window_bounds(app_name, 0, 0, Some(width), Some(height))?;
-            refresh(&located.element, &located.info.app)
+            let info = refresh(&located.element, &located.info.app)?;
+            let resized = (info.width as i32 - width as i32).abs() <= 5
+                && (info.height as i32 - height as i32).abs() <= 5;
+            if resized {
+                Ok(info)
+            } else {
+                Err(WindowFailure::Detail("ax_write_no_effect".to_owned()))
+            }
         } else {
             Err(e)
         }
