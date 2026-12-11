@@ -636,12 +636,18 @@ fn placed_rect(
     match place {
         WindowPlace::Left => (vx, vy, vw / 2.0, vh),
         WindowPlace::Right => (vx + vw / 2.0, vy, vw / 2.0, vh),
-        WindowPlace::Center => (
-            vx + (vw - width) / 2.0,
-            vy + (vh - height) / 2.0,
-            width,
-            height,
-        ),
+        WindowPlace::Center => {
+            // Si la ventana es más grande que la pantalla destino (ej: venía
+            // maximizada de un monitor mayor), se reduce para caber.
+            let w = width.min(vw);
+            let h = height.min(vh);
+            (
+                vx + (vw - w) / 2.0,
+                vy + (vh - h) / 2.0,
+                w,
+                h,
+            )
+        }
         WindowPlace::Maximize => (vx, vy, vw, vh),
     }
 }
